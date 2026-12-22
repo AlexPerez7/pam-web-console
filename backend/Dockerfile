@@ -28,8 +28,10 @@ WORKDIR /app
 # el python:3.12-slim de 2026-12-11 aún trae deb13u5).
 # openssl/libssl3t64/openssl-provider-legacy: igual, por CVE-2026-107494 y
 # CVE-2026-124709 (corregidos en 3.5.10-1~deb13u1).
+# login.defs/passwd: igual, por CVE-2026-150246 (corregido en
+# 1:4.17.5-0+deb13u1).
 RUN apt-get update && apt-get install -y --no-install-recommends curl age ffmpeg zlib1g libzstd1 libc6 libc-bin \
-        openssl libssl3t64 openssl-provider-legacy \
+        openssl libssl3t64 openssl-provider-legacy login.defs passwd \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=scpr_build /build/build/scpr_decode /usr/local/bin/scpr_decode

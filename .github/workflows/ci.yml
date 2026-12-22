@@ -33,7 +33,7 @@ jobs:
           - name: pam-web
             build: ./frontend
           - name: postgres
-            pull: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+            pull: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
             # gosu (Go 1.24.6 del upstream) solo baja de root a postgres al
             # arrancar el contenedor; no atiende red. Ver docs/security.md R10.
             skip_files: usr/local/bin/gosu

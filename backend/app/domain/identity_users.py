@@ -8,17 +8,18 @@ Primer corte: ver estado + bloquear/desbloquear (`IsUserCloudLocked`/
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from app.core.writeop import Plan
 
 
-def plan_identity_user_lock(target_lock: bool) -> Callable[[dict, dict], Plan]:
+def plan_identity_user_lock(target_lock: bool) -> Callable[[dict[str, Any], dict[str, Any]], Plan]:
     """Factory igual a `plan_platform_activation`: dos endpoints (`/lock`,
     `/unlock`) comparten esta misma lógica con `target_lock` fijo.
     `current` = `{"locked": bool, "username": str}` (ya resuelto por el
     `fetch` del endpoint)."""
 
-    def _build(current: dict, _changes: dict) -> Plan:
+    def _build(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
         username = current.get("username") or "el usuario"
         locked = bool(current.get("locked"))
 

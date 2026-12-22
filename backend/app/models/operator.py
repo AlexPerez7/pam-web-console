@@ -12,6 +12,8 @@ class OperatorRole(str, enum.Enum):
     approver = "approver"
     tenant_admin = "tenant_admin"
     platform_admin = "platform_admin"
+    # dueño de la plataforma: lo único que lo gestiona es otro super_admin
+    super_admin = "super_admin"
 
 
 class Operator(Base, TimestampMixin):

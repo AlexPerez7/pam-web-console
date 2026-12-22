@@ -3,10 +3,12 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 import { api } from "@/lib/api";
 import { invalidateSafe } from "@/lib/invalidate";
 import { roleAtLeast } from "@/lib/roles";
 import type { TenantSummary } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** Sección "Borrar safe" en el detalle de una safe (Fase 3). Sólo aparece
  *  si el tenant tiene `safe.delete` habilitada y el operador es
@@ -37,7 +39,7 @@ export function SafeDeleteSection({
   if (!allowed) return null;
 
   return (
-    <section className="min-w-[160px] flex-1">
+    <section className={cn("min-w-[160px] flex-1", confirming && "max-md:basis-full")}>
       {!confirming ? (
         <Button variant="destructive" size="sm" onClick={() => setConfirming(true)}>
           <Trash2 className="size-3.5" />
@@ -49,14 +51,14 @@ export function SafeDeleteSection({
             ¿Borrar la safe <span className="font-medium">{safeName}</span>? Sólo funciona si
             está vacía — si tiene cuentas, se rechaza sin tocar CyberArk.
           </p>
-          <div className="flex gap-2">
+          <FormActions>
             <Button variant="destructive" size="sm" onClick={() => setDialog({})}>
               Continuar
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 

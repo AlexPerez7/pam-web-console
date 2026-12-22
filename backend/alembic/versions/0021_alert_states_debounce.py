@@ -1,5 +1,5 @@
 """alert_states: columnas del debounce (confirmed_at, consecutive_hits,
-consecutive_misses). Ver docs/specs/alert-delivery.md.
+consecutive_misses). Ver docs/specs/done/alert-delivery.md.
 
 Las filas existentes ya se notificaron, así que se migran como confirmadas
 (`confirmed_at = opened_at`).

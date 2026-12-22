@@ -45,7 +45,9 @@ def _require_sia(client: CyberArkClient) -> None:
         raise HTTPException(status_code=409, detail=NO_SIA_URL)
 
 
-async def _cached(key: str, ttl: int, fetch: Callable[[], Awaitable[dict]]) -> dict:
+async def _cached(
+    key: str, ttl: int, fetch: Callable[[], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
     hit = await cache.get_json(key)
     if hit is not None:
         return hit
@@ -58,12 +60,14 @@ def _forbidden(e: Exception) -> Exception:
     return Forbidden(SIA_FORBIDDEN) if isinstance(e, Forbidden) else e
 
 
-async def _parts(parts: dict[str, Callable[[], Awaitable[Any]]]) -> tuple[dict, list[str]]:
+async def _parts(
+    parts: dict[str, Callable[[], Awaitable[Any]]],
+) -> tuple[dict[str, Any], list[str]]:
     """Corre varias lecturas independientes. Devuelve (resultados, avisos);
     si fallan TODAS, propaga la primera falla (traducida si es un 403)."""
     names = list(parts)
     results = await asyncio.gather(*(parts[n]() for n in names), return_exceptions=True)
-    ok: dict = {}
+    ok: dict[str, Any] = {}
     errors: list[tuple[str, CyberArkError]] = []
     for name, res in zip(names, results, strict=True):
         if isinstance(res, CyberArkError):
@@ -81,7 +85,7 @@ async def _parts(parts: dict[str, Callable[[], Awaitable[Any]]]) -> tuple[dict, 
 # ------------------------------------------------------------------ #
 # Políticas
 # ------------------------------------------------------------------ #
-async def _policies_of(client: CyberArkClient, kind: str) -> list[dict]:
+async def _policies_of(client: CyberArkClient, kind: str) -> list[dict[str, Any]]:
     """Políticas UAP si el tenant las tiene; si UAP no existe (404) o no
     devuelve nada, las de las rutas legado de `dpa`.
 
@@ -90,7 +94,7 @@ async def _policies_of(client: CyberArkClient, kind: str) -> list[dict]:
     (UAP, sin políticas de DB) `api/adb/access-policies` da 403 y se
     mostraba como falta de licencia (2026-10-07)."""
     try:
-        uap: list | None = await client.list_uap_policies("VM" if kind == "vm" else "DB")
+        uap: list[Any] | None = await client.list_uap_policies("VM" if kind == "vm" else "DB")
     except (
         CyberArkError
     ):  # 404 = el tenant no tiene UAP; cualquier otra falla, igual se prueba legado
@@ -113,12 +117,12 @@ async def list_policies(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    holder: dict = {}
+) -> dict[str, Any]:
+    holder: dict[str, Any] = {}
     async with tenant_client(tenant_id, session) as (_, client):
         _require_sia(client)
 
-        async def fetch() -> dict:
+        async def fetch() -> dict[str, Any]:
             ok, warnings = await _parts(
                 {
                     "VM": lambda: _policies_of(client, "vm"),
@@ -129,10 +133,11 @@ async def list_policies(
             rows.sort(key=lambda r: (r["name"] or "").lower())
             return {"rows": rows, "warnings": warnings}
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             data = await _cached(f"sia:policies:{tenant_id}", _CACHE_TTL, fetch)
             holder["warnings"] = data["warnings"]
-            return data["rows"]
+            rows: list[Any] = data["rows"]
+            return rows
 
         rows = await _run(session, op, tenant_id, "sia.policies.list", rows_fn())
     return {
@@ -151,11 +156,11 @@ async def get_policy(
     kind: Literal["vm", "db"] = Query(...),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         _require_sia(client)
 
-        async def fetch() -> dict:
+        async def fetch() -> dict[str, Any]:
             try:
                 if source == "uap":
                     return sia.uap_policy_detail(await client.get_uap_policy(policy_id), kind)
@@ -191,11 +196,11 @@ async def list_sessions(
     status: Literal["active", "recent"] = Query("active"),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         _require_sia(client)
 
-        async def fetch() -> dict:
+        async def fetch() -> dict[str, Any]:
             try:
                 raw, _total = await client.list_sm_sessions(_sessions_search(status))
             except Forbidden as e:
@@ -204,10 +209,11 @@ async def list_sessions(
             rows.sort(key=lambda r: r["startTime"] or "", reverse=True)
             return {"rows": rows}
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             ttl = _ACTIVE_SESSIONS_TTL if status == "active" else _CACHE_TTL
             data = await _cached(f"sia:sessions:{status}:{tenant_id}", ttl, fetch)
-            return data["rows"]
+            rows: list[Any] = data["rows"]
+            return rows
 
         rows = await _run(
             session, op, tenant_id, "sia.sessions.list", rows_fn(), extra={"status": status}
@@ -221,12 +227,12 @@ async def get_session_detail(
     session_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    holder: dict = {}
+) -> dict[str, Any]:
+    holder: dict[str, Any] = {}
     async with tenant_client(tenant_id, session) as (_, client):
         _require_sia(client)
 
-        async def fetch() -> dict:
+        async def fetch() -> dict[str, Any]:
             try:
                 raw = await client.get_sm_session(session_id)
             except Forbidden as e:
@@ -256,16 +262,16 @@ async def list_strong_accounts(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """La página "Strong accounts" del portal (Setup > Deployment): cuentas
     fuertes de VM con sus target sets y de DB con sus bases. Sólo
     metadatos, armados por lista blanca (`app.domain.sia`). Sin caché: los
     secretos no pasan por Redis, ni siquiera sus metadatos."""
-    holder: dict = {}
+    holder: dict[str, Any] = {}
     async with tenant_client(tenant_id, session) as (_, client):
         _require_sia(client)
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             ok, warnings = await _parts(
                 {
                     "Strong accounts de VM": client.list_sia_vm_secrets,
@@ -292,7 +298,8 @@ async def list_strong_accounts(
                 dict(zip(pcloud_ids, found, strict=True)),
             )
             holder["data"] = data
-            return data["vm"] + data["db"]
+            rows: list[Any] = data["vm"] + data["db"]
+            return rows
 
         rows = await _run(session, op, tenant_id, "sia.strong_accounts.list", rows_fn())
     data = holder.get("data") or {}
@@ -313,19 +320,20 @@ async def get_settings(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         _require_sia(client)
 
-        async def fetch() -> dict:
+        async def fetch() -> dict[str, Any]:
             try:
                 return {"rows": sia.settings_groups(await client.get_sia_settings())}
             except Forbidden as e:
                 raise _forbidden(e) from e
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             data = await _cached(f"sia:settings:{tenant_id}", _CACHE_TTL, fetch)
-            return data["rows"]
+            rows: list[Any] = data["rows"]
+            return rows
 
         groups = await _run(session, op, tenant_id, "sia.settings.get", rows_fn())
     return {"tenant": tenant_id, "count": len(groups), "groups": groups}

@@ -16,9 +16,10 @@ function AleroRolesView({ tenant }: { tenant: string }) {
   });
 
   const cols: Column<AleroRoleRow>[] = [
-    { key: "name", header: "Rol", render: (r) => dash(r.name), sortValue: (r) => r.name },
+    { key: "name", mobile: "title", header: "Rol", render: (r) => dash(r.name), sortValue: (r) => r.name },
     {
       key: "description",
+      mobile: "subtitle",
       header: "Descripción",
       width: 320,
       render: (r) => dash(r.description),
@@ -26,6 +27,7 @@ function AleroRolesView({ tenant }: { tenant: string }) {
     },
     {
       key: "vendors",
+      mobile: "meta",
       header: "Vendors",
       align: "right",
       render: (r) =>
@@ -49,6 +51,7 @@ function AleroRolesView({ tenant }: { tenant: string }) {
     },
     {
       key: "invitations",
+      mobile: "meta",
       header: "Invitaciones",
       align: "right",
       render: (r) =>

@@ -11,7 +11,7 @@ from app.core.recording_transcode import _transcode_timeout
 
 def test_timeout_usa_el_piso_para_grabaciones_cortas():
     # 4 minutos a 10fps -> 2400 frames; con factor 3 pediría 720s, pero el
-    # piso/cap no cambian nada acá salvo que la duración escalada sea menor
+    # piso/cap no cambian nada aquí salvo que la duración escalada sea menor
     assert _transcode_timeout(2_400, 10.0, base=120.0, factor=0.01, cap=540.0) == 120.0
 
 

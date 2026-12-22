@@ -18,6 +18,7 @@ from app import analysis
 from app.core import audit
 from app.core.deps import require_tenant_access
 from app.core.tenants import tenant_client
+from app.core.validation import DbId
 from app.core.writeop import MIN_REASON_LEN
 from app.cyberark import CyberArkError
 from app.db import get_session
@@ -30,7 +31,9 @@ _viewer = require_tenant_access(OperatorRole.viewer)
 _operator = require_tenant_access(OperatorRole.operator)
 
 
-async def _live_accounts(tenant_id: str, session: AsyncSession) -> tuple[dict[str, dict], set]:
+async def _live_accounts(
+    tenant_id: str, session: AsyncSession
+) -> tuple[dict[str, dict[str, Any]], set[Any]]:
     """Una sola `list_accounts()` por request, reusada para todas las
     campañas que aparezcan en la respuesta — evita N requests a
     CyberArk por N campañas."""
@@ -66,14 +69,14 @@ async def list_campaigns(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     result = await session.execute(
         select(Campaign).where(Campaign.tenant_id == tenant_id).order_by(Campaign.created_at.desc())
     )
     campaigns = result.scalars().all()
 
-    by_id: dict[str, dict] = {}
-    failed_ids: set = set()
+    by_id: dict[str, dict[str, Any]] = {}
+    failed_ids: set[Any] = set()
     if campaigns:
         try:
             by_id, failed_ids = await _live_accounts(tenant_id, session)
@@ -111,7 +114,7 @@ async def create_campaign(
     body: CampaignCreateIn,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     try:
         by_id, _failed_ids = await _live_accounts(tenant_id, session)
     except CyberArkError as e:
@@ -171,10 +174,10 @@ async def create_campaign(
 @router.get("/{campaign_id}")
 async def get_campaign(
     tenant_id: str,
-    campaign_id: int,
+    campaign_id: DbId,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None or campaign.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="campaña no encontrada")
@@ -204,10 +207,10 @@ async def get_campaign(
 @router.delete("/{campaign_id}")
 async def delete_campaign(
     tenant_id: str,
-    campaign_id: int,
+    campaign_id: DbId,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None or campaign.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="campaña no encontrada")

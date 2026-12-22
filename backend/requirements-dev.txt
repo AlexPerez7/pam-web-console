@@ -8,3 +8,4 @@ pytest-asyncio==1.4.0
 aiosqlite==0.22.1
 freezegun==1.5.5
 pip-audit==2.10.1
+pytest-cov==7.1.0

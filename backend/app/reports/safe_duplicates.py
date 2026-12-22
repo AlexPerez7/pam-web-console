@@ -26,8 +26,8 @@ _COLUMNS = [
 ]
 
 
-def compute_safe_duplicates(accounts: list[dict]) -> list[dict[str, Any]]:
-    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+def compute_safe_duplicates(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for a in accounts:
         safe = (a.get("safeName") or "").strip()
         addr = (a.get("address") or "").strip().lower()

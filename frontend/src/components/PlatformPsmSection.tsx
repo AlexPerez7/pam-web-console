@@ -5,6 +5,7 @@ import { DryRunDialog } from "@/components/DryRunDialog";
 import { PsmServerField } from "@/components/PsmServerField";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 import { api } from "@/lib/api";
 import { roleAtLeast } from "@/lib/roles";
 import type { PlatformPsmResponse, TenantSummary } from "@/lib/types";
@@ -59,7 +60,12 @@ export function PlatformPsmSection({
                   </span>
                 )}
               {allowed && (
-                <Button variant="outline" size="sm" className="ml-auto" onClick={() => setEditing(true)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto max-md:h-11 max-md:w-full"
+                  onClick={() => setEditing(true)}
+                >
                   <Pencil className="size-3.5" />
                   Cambiar
                 </Button>
@@ -79,7 +85,7 @@ export function PlatformPsmSection({
                   <PsmServerField tenant={tenant} value={newPsm} onChange={setNewPsm} />
                 </div>
               </label>
-              <div className="flex gap-2">
+              <FormActions>
                 <Button
                   size="sm"
                   disabled={!newPsm.trim()}
@@ -90,7 +96,7 @@ export function PlatformPsmSection({
                 <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
                   Cancelar
                 </Button>
-              </div>
+              </FormActions>
             </div>
           )}
         </div>

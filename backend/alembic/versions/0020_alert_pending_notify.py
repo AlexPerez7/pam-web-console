@@ -1,5 +1,5 @@
 """alert_states.pending_notify: aviso que falta entregar (reintento).
-Ver docs/specs/alert-delivery.md.
+Ver docs/specs/done/alert-delivery.md.
 
 Revision ID: 0020
 Revises: 0019

@@ -76,3 +76,12 @@ async def test_asignacion_wildcard(session, plain_operator):
     )
     assert await rbac.accessible_tenant_ids(plain_operator, session) is None
     assert await rbac.audit_tenant_ids(plain_operator, session) is None
+
+
+async def test_super_admin_acceso_total_y_supera_platform_admin(session):
+    sa = await _mk_operator(session, OperatorRole.super_admin)
+    assert rbac.role_meets(OperatorRole.super_admin, OperatorRole.platform_admin) is True
+    assert rbac.role_meets(OperatorRole.platform_admin, OperatorRole.super_admin) is False
+    assert await rbac.effective_role(sa, "globex", session) is OperatorRole.super_admin
+    assert await rbac.accessible_tenant_ids(sa, session) is None
+    assert await rbac.audit_tenant_ids(sa, session) is None

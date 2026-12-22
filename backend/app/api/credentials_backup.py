@@ -21,6 +21,7 @@ import asyncio
 import io
 import secrets
 from datetime import UTC, datetime
+from typing import Any
 
 import pyzipper
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -60,7 +61,7 @@ class CredentialsBackupIn(BaseModel):
     reason: str | None = None
 
 
-async def _retrieve(client: CyberArkClient, account: dict, reason: str) -> dict:
+async def _retrieve(client: CyberArkClient, account: dict[str, Any], reason: str) -> dict[str, Any]:
     """Nunca levanta — una cuenta que falla (sin permiso, sin secreto
     guardado, error transitorio) queda con `_secret_status: ERROR/EMPTY` y
     el resto del backup sigue. Mismo criterio que
@@ -119,7 +120,7 @@ async def credentials_backup_export(
     para esta ruta.
 
     Gateado por RBAC `tenant_admin+` — el mismo techo que `account.reveal`,
-    pero acá el radio de exposición es TODO el tenant de una vez. Genera un
+    pero aquí el radio de exposición es TODO el tenant de una vez. Genera un
     evento "Retrieve" por cuenta en el audit nativo de CyberArk. Se audita
     una sola vez en PAM Web Console (`account.reveal.bulk`) con el conteo por estado,
     nunca ningún secreto ni la contraseña del zip."""
@@ -134,7 +135,7 @@ async def credentials_backup_export(
             detail=f"'reason' es obligatoria (mínimo {MIN_REASON_LEN} caracteres)",
         )
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         try:
             accounts = await client.list_accounts()
         except (NotFound, Forbidden) as e:
@@ -187,7 +188,7 @@ async def _audit(
     request: Request,
     tenant_id: str,
     result: str,
-    detail: dict,
+    detail: dict[str, Any],
 ) -> None:
     await audit.record(
         session,

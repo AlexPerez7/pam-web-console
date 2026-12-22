@@ -13,6 +13,7 @@ import type { AleroVendorRow, AleroVendorsResponse } from "@/lib/types";
 const cols: Column<AleroVendorRow>[] = [
   {
     key: "fullName",
+    mobile: "title",
     header: "Vendor",
     width: 260,
     render: (r) => (
@@ -26,27 +27,31 @@ const cols: Column<AleroVendorRow>[] = [
     ),
     sortValue: (r) => r.fullName ?? r.username,
   },
-  { key: "email", header: "Email", render: (r) => dash(r.email), sortValue: (r) => r.email },
+  { key: "email", mobile: "subtitle", header: "Email", render: (r) => dash(r.email), sortValue: (r) => r.email },
   {
     key: "companyName",
+    mobile: "meta",
     header: "Empresa",
     render: (r) => dash(r.companyName),
     sortValue: (r) => r.companyName,
   },
   {
     key: "status",
+    mobile: "badge",
     header: "Estado",
     render: (r) => <AleroStatusBadge status={r.status} />,
     sortValue: (r) => r.status,
   },
   {
     key: "expirationStatus",
+    mobile: "meta",
     header: "Vigencia de acceso",
     render: (r) => <AleroExpirationBadge status={r.expirationStatus} />,
     sortValue: (r) => r.expirationStatus,
   },
   {
     key: "roles",
+    mobile: "meta",
     header: "Roles",
     width: 240,
     render: (r) => dash(r.roles?.join(", ")),

@@ -12,6 +12,7 @@ Contenido en el server:
 | `secrets.age` | JSON cifrado con las credenciales de los Service Users por tenant. |
 | `secrets.example.json` | plantilla de la estructura del JSON (se commitea). |
 | `backups-age.key` | clave privada `age` **propia de backups de cuentas** (Fase 3, `account.delete`, chmod 600). Separada de `age.key` a propósito — comprometer una no compromete la otra. |
+| `dumps-age.key` | clave privada `age` **propia de los dumps de Postgres** (R5, chmod 600). La crea sola `infra/backup-to-standby.sh` la primera vez y viaja al standby con `secrets/`; `activate-standby.sh` la usa para restaurar. **Respáldela fuera del servidor**: sin ella los dumps no se pueden descifrar. |
 
 Se montan read-only en el contenedor `api` en `/run/secrets/`.
 

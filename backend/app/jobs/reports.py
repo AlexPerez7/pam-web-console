@@ -41,7 +41,7 @@ async def _audit(
     operator_role: str,
     *,
     result: str,
-    detail: dict,
+    detail: dict[str, Any],
 ) -> None:
     await audit.record(
         session,
@@ -57,15 +57,15 @@ async def _audit(
 
 
 async def run_heavy_report(
-    ctx: dict,
+    ctx: dict[str, Any],
     tenant_id: str,
     name: str,
     params: dict[str, Any],
     operator_username: str,
     operator_role: str,
-) -> dict:
+) -> dict[str, Any]:
     """`ctx` es el contexto estándar de ARQ (redis, job_id, ...), sin uso
-    acá. Atribuido al operador real que lo pidió (no "system" como el cron
+    aquí. Atribuido al operador real que lo pidió (no "system" como el cron
     de inventario) -- se pasa explícito porque el job corre en el worker,
     sin el `Depends(current_operator)` de un request HTTP."""
     report = REGISTRY[name]

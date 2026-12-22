@@ -7,8 +7,9 @@ una auditada con la identidad real del operador. Fase 1 expande esto
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -19,6 +20,7 @@ from app.config import get_settings
 from app.core import audit, cache, inventory_sync
 from app.core.deps import require_tenant_access
 from app.core.tenants import tenant_client
+from app.core.validation import MAX_UNIX_TIME
 from app.cyberark import CyberArkClient, CyberArkError, Forbidden, NotFound
 from app.db import get_session
 from app.domain.accounts import (
@@ -30,6 +32,7 @@ from app.domain.accounts import (
 )
 from app.domain.member_search import (
     merge_member_candidates,
+    redrock_role_search_sql,
     redrock_user_search_sql,
     sanitize_search_term,
 )
@@ -60,7 +63,7 @@ async def _run(
     coro,
     *,
     target: str | None = None,
-    extra: dict | None = None,
+    extra: dict[str, Any] | None = None,
 ):
     """Ejecuta una lectura contra CyberArk y la audita (ok o error)."""
     try:
@@ -94,7 +97,7 @@ async def _run(
 
     if isinstance(result, tuple) and len(result) == 2:
         rows, total = result
-        detail: dict = {"count": total, "returned": len(rows)}
+        detail: dict[str, Any] = {"count": total, "returned": len(rows)}
     elif isinstance(result, list):
         detail = {"count": len(result)}
     else:
@@ -122,8 +125,8 @@ async def _cached_rows(
     action: str,
     cache_key: str,
     ttl: int,
-    fetch_fn: Callable[[], Awaitable[list]],
-) -> list:
+    fetch_fn: Callable[[], Awaitable[list[Any]]],
+) -> list[Any]:
     """Lista completa cacheada en Redis (TTL corto): evita repetir una
     lectura pesada de CyberArk (paginada o de payload grande) en cada
     apertura de un wizard o tab que sólo necesita el listado completo."""
@@ -152,7 +155,7 @@ async def safes_rows_cached(
     tenant_id: str,
     client: CyberArkClient,
     action: str,
-) -> list:
+) -> list[Any]:
     """Todas las Safes del tenant. Compartido por `/safe-names` y
     `/safes/defaults`: sin esto, cada carga del filtro de Cuentas o del
     wizard de alta repagina `/API/Safes` contra CyberArk. `safe.create`
@@ -174,7 +177,7 @@ async def platforms_rows_cached(
     tenant_id: str,
     client: CyberArkClient,
     action: str,
-) -> list:
+) -> list[Any]:
     """Todas las plataformas del tenant. `/API/Platforms` devuelve el detalle
     completo de política del CPM de cada una (payload pesado) y `GET
     /platforms` lo pedía en vivo sin caché — el paso "Tipo de sistema" del
@@ -185,7 +188,7 @@ async def platforms_rows_cached(
     sin un fetch por plataforma; si esa llamada falla (permiso faltante,
     etc.) se degrada sin `psmServerId`, no rompe el listado."""
 
-    async def _fetch() -> list:
+    async def _fetch() -> list[Any]:
         rows = await client.list_platforms()
         try:
             targets = await client.list_target_platforms()
@@ -220,7 +223,7 @@ async def server(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         info = await _run(session, op, tenant_id, "tenant.server_info", client.server_info())
     return {"tenant": tenant_id, "server": info}
@@ -294,7 +297,7 @@ async def _accounts_from_snapshot(
     user_name: str | None,
     address: str | None,
     status: str | None = None,
-) -> tuple[list, int, datetime | None]:
+) -> tuple[list[Any], int, datetime | None]:
     """Sirve la grilla de Cuentas desde `account_snapshots` en vez de en
     vivo contra CyberArk — el único camino que puede filtrar por
     `platform_id`/`user_name`/`address`, que la API Gen2 no filtra
@@ -342,7 +345,9 @@ async def _accounts_from_snapshot(
     return [r.raw for r in snapshot_rows], total, synced
 
 
-async def _remote_machine_matches(session: AsyncSession, tenant_id: str, terms: list[str]) -> list:
+async def _remote_machine_matches(
+    session: AsyncSession, tenant_id: str, terms: list[str]
+) -> list[Any]:
     """Cuentas de la copia local que coinciden SÓLO por `remoteMachines` (las
     que coinciden por nombre/usuario/address/safe/plataforma ya las trae la
     búsqueda en vivo de CyberArk). No sincroniza: si el tenant todavía no
@@ -369,17 +374,17 @@ async def accounts(
     tenant_id: str,
     search: str | None = None,
     sort: str | None = None,
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     limit: int = Query(100, ge=1, le=1000),
     safe_name: str | None = None,
-    modified_after: int | None = Query(None, ge=0),
+    modified_after: int | None = Query(None, ge=0, le=MAX_UNIX_TIME),
     platform_id: str | None = None,
     user_name: str | None = None,
     address: str | None = None,
     status: str | None = Query(None, pattern="^(failure|manual|cpm_disabled)$"),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     filters = {
         k: v
         for k, v in {
@@ -474,13 +479,13 @@ async def accounts_summary(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Conteos por estado para los chips de la grilla de Cuentas (total, con
     falla del CPM, deshabilitada por un usuario, deshabilitada por el CPM), desde `account_snapshots`
     (sincroniza si venció). Cada chip filtra con `GET /accounts?status=`."""
     async with tenant_client(tenant_id, session) as (_, client):
         synced = await _ensure_snapshot(session, op, tenant_id, client)
-    raws = (
+    raws: Sequence[Any] = (
         (
             await session.execute(
                 select(AccountSnapshot.raw).where(AccountSnapshot.tenant_id == tenant_id)
@@ -517,7 +522,7 @@ async def account_detail(
     account_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         acc = await _run(
             session,
@@ -536,7 +541,7 @@ async def account_activities(
     account_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(
             session,
@@ -555,7 +560,7 @@ async def account_password_versions(
     account_id: str,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Metadata de versiones históricas de la contraseña (fecha/hora/
     quién la modificó) — SIN el valor. RBAC `tenant_admin+`, sin
     feature-flag propia: es metadata, mismo criterio que listar backups
@@ -563,7 +568,7 @@ async def account_password_versions(
     una versión puntual es `POST .../reveal-version` en `writes.py`,
     gateado además por la feature `account.reveal.history`. Ver
     docs/specs/done/account-password-versions.md."""
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         rows = await _run(
             session,
             op,
@@ -580,11 +585,11 @@ async def safes(
     tenant_id: str,
     search: str | None = None,
     sort: str | None = None,
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     limit: int = Query(100, ge=1, le=1000),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows, total = await _run(
             session,
@@ -607,7 +612,7 @@ async def safe_names(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Nombres de todos los Safes del tenant — para poblar el filtro de Cuentas."""
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await safes_rows_cached(session, op, tenant_id, client, "safe.list")
@@ -620,7 +625,7 @@ async def cpm_names(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """CPMs distintos entre las safes existentes del tenant — para poblar el
     selector de `safe.create`/`safe.update` (no hay API de CyberArk que
     liste los CPMs disponibles). Reusa el mismo caché que `/safe-names`."""
@@ -635,7 +640,7 @@ async def safe_members(
     safe_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(
             session,
@@ -652,19 +657,20 @@ async def safe_members(
 async def member_search(
     tenant_id: str,
     q: str = Query(min_length=1),
-    kind: str = Query("any", pattern="^(any|user|group)$"),
+    kind: str = Query("any", pattern="^(any|user|group|role)$"),
     safe_id: str | None = None,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    """Busca usuarios/grupos para agregar como miembro de una safe — usuarios
-    del Vault + grupos del Vault + usuarios de Identity (Redrock). Tolerante a
-    que una fuente falle. Ver `docs/specs/safe-member-add.md`."""
+) -> dict[str, Any]:
+    """Busca usuarios/grupos/roles para agregar como miembro de una safe —
+    usuarios del Vault + grupos del Vault + usuarios y roles de Identity
+    (Redrock). Tolerante a que una fuente falle. Ver
+    `docs/specs/safe-member-add.md` y `docs/specs/done/safe-member-bulk-add.md`."""
     term = sanitize_search_term(q)
     if not term:
         return {"tenant": tenant_id, "results": []}
 
-    async def _gather() -> list[dict]:
+    async def _gather() -> list[dict[str, Any]]:
         async with tenant_client(tenant_id, session) as (_, client):
             tasks = [
                 client.list_users(search=term) if kind in ("any", "user") else _empty(),
@@ -673,10 +679,15 @@ async def member_search(
                 if kind in ("any", "user")
                 else _empty(),
                 client.safe_members(safe_id) if safe_id else _empty(),
+                client.redrock_query(redrock_role_search_sql(term))
+                if kind in ("any", "role")
+                else _empty(),
             ]
-            vusers, vgroups, idusers, members = await asyncio.gather(*tasks, return_exceptions=True)
+            vusers, vgroups, idusers, members, idroles = await asyncio.gather(
+                *tasks, return_exceptions=True
+            )
 
-        def _ok(v: object) -> list[dict]:
+        def _ok(v: object) -> list[dict[str, Any]]:
             return v if isinstance(v, list) else []
 
         vgroups_l = [
@@ -688,7 +699,12 @@ async def member_search(
             str(m.get("memberName") or "").lower() for m in _ok(members) if isinstance(m, dict)
         }
         return merge_member_candidates(
-            _ok(vusers), vgroups_l, _ok(idusers), existing_members=existing, kind=kind
+            _ok(vusers),
+            vgroups_l,
+            _ok(idusers),
+            existing_members=existing,
+            kind=kind,
+            identity_roles=_ok(idroles),
         )
 
     results = await _run(
@@ -703,7 +719,7 @@ async def member_search(
     return {"tenant": tenant_id, "results": results}
 
 
-async def _empty() -> list:
+async def _empty() -> list[Any]:
     return []
 
 
@@ -712,7 +728,7 @@ async def sessions(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(session, op, tenant_id, "session.list", client.live_sessions())
     return {"tenant": tenant_id, "count": len(rows), "sessions": rows}
@@ -723,7 +739,7 @@ async def components(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         per_component = await _run(
             session,
@@ -732,7 +748,7 @@ async def components(
             "component.list",
             asyncio.gather(*(client.component_details(c) for c in _COMPONENT_IDS)),
         )
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for cid, instances in zip(_COMPONENT_IDS, per_component, strict=True):
         for inst in instances or []:
             rows.append(
@@ -753,7 +769,7 @@ async def platforms(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await platforms_rows_cached(session, op, tenant_id, client, "platform.list")
     return {"tenant": tenant_id, "count": len(rows), "platforms": rows}
@@ -765,12 +781,12 @@ async def platform_psm(
     platform_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """PSM asignado a una plataforma puntual — `GET /platforms` (genérico)
     no lo trae, hace falta "Get target platforms". Ver
     `docs/specs/platform-psm-migration.md`."""
 
-    async def _fetch() -> dict:
+    async def _fetch() -> dict[str, Any]:
         targets = await client.list_target_platforms()
         match = find_target_platform(targets, platform_id)
         if match is None:
@@ -816,7 +832,7 @@ async def platform_config(
     platform_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Configuración COMPLETA de una plataforma (el árbol de `editor.aspx`
     del PVWA: "UI & Workflows" + "Automatic Password Management"), leída
     del paquete de "Export Platform" — `editor.aspx` se autentica con la
@@ -844,7 +860,7 @@ async def psm_servers(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Nombres de los PSM configurados en el tenant, para el selector de
     `platform.psm.update` (`PsmServerField.tsx`). El campo real de "Get
     PSM Servers" es `ID` (a veces `id`) — **no** `PSMServerID`, que nunca
@@ -869,7 +885,7 @@ async def safe_defaults(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """CPM y retención más frecuentes entre las safes existentes — precarga
     el form de `safe.create`. Ver `docs/specs/plantillas-alta-cuenta-safe.md`."""
     async with tenant_client(tenant_id, session) as (_, client):
@@ -882,7 +898,7 @@ async def users(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(session, op, tenant_id, "user.list", client.list_users())
     return {"tenant": tenant_id, "count": len(rows), "users": rows}
@@ -894,7 +910,7 @@ async def user_detail(
     user_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         user = await _run(
             session,
@@ -912,7 +928,7 @@ async def groups(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(session, op, tenant_id, "group.list", client.list_user_groups())
     return {"tenant": tenant_id, "count": len(rows), "groups": rows}
@@ -924,7 +940,7 @@ async def group_members(
     group_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(
             session,

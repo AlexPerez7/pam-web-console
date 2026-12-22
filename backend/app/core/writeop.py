@@ -13,6 +13,7 @@ Ver `docs/specs/fase-2-escritura.md`.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,8 +21,8 @@ from fastapi import HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core import approvals, audit, cache
-from app.core.tenants import tenant_client
+from app.core import approvals, audit, cache, snapshots
+from app.core.tenants import open_write_client, tenant_client
 from app.cyberark import Conflict, CyberArkClient, CyberArkError, Forbidden, NotFound
 from app.models import Operator, Tenant
 
@@ -36,8 +37,8 @@ class Plan:
     diff, con `effect` = descripción legible de lo que va a pasar.
     """
 
-    patch: list[dict]  # JSON Patch (RFC 6902) para CyberArk
-    diff: list[dict]  # legible para la UI: [{field, from, to}]
+    patch: list[dict[str, Any]]  # JSON Patch (RFC 6902) para CyberArk
+    diff: list[dict[str, Any]]  # legible para la UI: [{field, from, to}]
     warnings: list[str] = field(default_factory=list)
     object_count: int = 1
     effect: str | None = None  # ops de acción sin diff
@@ -55,9 +56,11 @@ class Plan:
     is_cpm_action: bool = False
 
 
-Fetch = Callable[[CyberArkClient], Awaitable[dict]]
-BuildPlan = Callable[[dict, dict], Plan]
-Apply = Callable[[CyberArkClient, Plan], Awaitable[dict]]
+Fetch = Callable[[CyberArkClient], Awaitable[dict[str, Any]]]
+BuildPlan = Callable[[dict[str, Any], dict[str, Any]], Plan]
+Apply = Callable[[CyberArkClient, Plan], Awaitable[dict[str, Any]]]
+# arma el payload del snapshot previo (docs/specs/done/snapshot-antes-de-destructivas.md)
+SnapshotFn = Callable[[CyberArkClient, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 async def _audit(
@@ -70,7 +73,7 @@ async def _audit(
     tenant_id: str,
     target: str,
     dry_run: bool,
-    detail: dict,
+    detail: dict[str, Any],
 ) -> None:
     await audit.record(
         session,
@@ -87,7 +90,7 @@ async def _audit(
     await session.commit()
 
 
-def _changed_fields(diff: list[dict]) -> tuple[dict, dict]:
+def _changed_fields(diff: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     before = {d["field"]: d.get("from") for d in diff}
     after = {d["field"]: d.get("to") for d in diff}
     return before, after
@@ -101,13 +104,14 @@ async def run_write(
     tenant_id: str,
     feature: str,
     target: str,
-    changes: dict,
+    changes: dict[str, Any],
     dry_run: bool,
     reason: str | None,
     fetch: Fetch,
     build_plan: BuildPlan,
     apply: Apply,
     confirm: str | None = None,
+    snapshot: SnapshotFn | None = None,
 ) -> dict[str, Any]:
     s = get_settings()
 
@@ -149,7 +153,7 @@ async def run_write(
             )
 
     # 4. traer estado actual + armar el plan
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with AsyncExitStack() as stack, tenant_client(tenant_id, session) as (_, client):
         try:
             current = await fetch(client)
         except (NotFound, Forbidden) as e:
@@ -192,7 +196,7 @@ async def run_write(
         # una op de acción (effect) nunca es no-op aunque no tenga patch
         no_op = not plan.patch and not plan.effect
 
-        # aprobación de un segundo operador (docs/specs/dual-approval.md):
+        # aprobación de un segundo operador (docs/specs/done/dual-approval.md):
         # con `X-PAM-Approval-Id`, este request ES la aprobación de una
         # solicitud pendiente -- se valida antes de mostrar o ejecutar nada.
         approval_id = approvals.approval_id_from(request)
@@ -334,9 +338,49 @@ async def run_write(
                 "warnings": plan.warnings,
             }
 
+        # A partir de aquí se escribe (o se lee un secreto para el snapshot): con
+        # credenciales separadas se abre la de escritura. El dry-run, el no-op, la
+        # aprobación pendiente y las confirmaciones rechazadas ya salieron antes.
+        write_client = await open_write_client(stack, tenant_id, session, client)
+
+        # 7c. snapshot previo (operaciones destructivas): se guarda y commitea
+        # ANTES de tocar CyberArk; si no se puede guardar, no se ejecuta.
+        snapshot_id: int | None = None
+        if snapshot is not None:
+            try:
+                payload = await snapshot(write_client, current)
+                snap = await snapshots.save_snapshot(
+                    session,
+                    tenant_id=tenant_id,
+                    kind=feature,
+                    target=target,
+                    payload=payload,
+                    operator=op.username,
+                    reason=reason,
+                    approval_id=str(approval_row.id) if approval_row is not None else None,
+                )
+                snapshot_id = snap.id
+            except Exception as e:
+                await session.rollback()
+                await _audit(
+                    session,
+                    op,
+                    request,
+                    feature=feature,
+                    result="error",
+                    tenant_id=tenant_id,
+                    target=target,
+                    dry_run=False,
+                    detail={"error": str(e)[:300], "phase": "snapshot"},
+                )
+                raise HTTPException(
+                    status_code=500,
+                    detail="no se pudo guardar el snapshot previo; la operación no se ejecutó",
+                ) from e
+
         # 8. ejecutar
         try:
-            after_obj = await apply(client, plan)
+            after_obj = await apply(write_client, plan)
         except (NotFound, Forbidden, Conflict) as e:
             code = {NotFound: 404, Forbidden: 403, Conflict: 409}[type(e)]
             await _audit(
@@ -365,7 +409,7 @@ async def run_write(
             )
             raise HTTPException(status_code=502, detail=str(e))
 
-    detail: dict = {"reason": reason}
+    detail: dict[str, Any] = {"reason": reason}
     resp: dict[str, Any] = {
         "dry_run": False,
         "no_op": False,
@@ -387,6 +431,9 @@ async def run_write(
         detail["failed"] = after_obj["failed"]
     if plan.confirm_phrase is not None:
         detail["confirm_ok"] = True
+    if snapshot_id is not None:
+        detail["snapshot_id"] = snapshot_id
+        resp["snapshot_id"] = snapshot_id
     if approval_row is not None:
         approvals.decide(approval_row, "approved", op, reason)
         detail |= {

@@ -46,7 +46,7 @@ _STATUS_DISPLAY = {
 }
 
 
-def _to_datetime(epoch_value) -> datetime | None:
+def _to_datetime(epoch_value: Any) -> datetime | None:
     """Epoch en segundos -> datetime UTC. None si es nulo, 0 o inválido."""
     if not epoch_value:
         return None
@@ -56,7 +56,7 @@ def _to_datetime(epoch_value) -> datetime | None:
         return None
 
 
-def _parse_when(value) -> datetime | None:
+def _parse_when(value: Any) -> datetime | None:
     """Epoch (segundos o milisegundos) o ISO 8601 -> datetime UTC."""
     if isinstance(value, str) and not value.strip().lstrip("-").isdigit():
         try:
@@ -71,7 +71,7 @@ def _parse_when(value) -> datetime | None:
     return _to_datetime(n // 1000 if n > 10**12 else n)
 
 
-def last_password_change(versions: list[dict] | None) -> datetime | None:
+def last_password_change(versions: list[dict[str, Any]] | None) -> datetime | None:
     """Fecha del último cambio EXITOSO de la contraseña: la versión más
     reciente de `GET /API/Accounts/{id}/Secret/Versions` (cada cambio que
     llega a la Vault genera una versión; un intento fallido del CPM, no).
@@ -108,16 +108,16 @@ def _age_bucket(dt: datetime | None, now: datetime) -> str:
     return "+2 años"
 
 
-def platform_policy_days(platforms: list[dict]) -> dict[str, int]:
+def platform_policy_days(platforms: list[dict[str, Any]]) -> dict[str, int]:
     """`platform_id -> requirePasswordChangeEveryXDays`, sólo para
     plataformas con `performPeriodicChange` activo y un valor > 0 — el
     umbral de rotación que la PLATAFORMA misma define, distinto del
     default parejo del tenant (`Tenant.compliance_stale_days`). Campo
-    confirmado vía el SDK Go de CyberArk
-    (`davidh-cyberark/privilegeaccessmanager-sdk-go`, `docs.cyberark.com`
-    bloqueó el fetch, mismo patrón de siempre) — **pendiente confirmar
-    contra un tenant real** que el nombre/valor sea exactamente ese antes
-    de confiar en él para algo más que este cruce. Las plataformas sin
+    confirmado por lectura de `/API/Platforms` del lab `lab` el
+    2026-11-18: las 40 plataformas incluyen el campo como entero (90 días
+    en las muestras); ninguna devolvió `performPeriodicChange=true`. Esto
+    confirma el campo, no una prueba con rotación periódica activa.
+    Las plataformas sin
     rotación periódica activa no definen "su propio" umbral — el caller
     cae al default del tenant."""
     result: dict[str, int] = {}
@@ -132,7 +132,7 @@ def platform_policy_days(platforms: list[dict]) -> dict[str, int]:
 
 
 def _is_rotation_exempt(
-    account: dict, exempt_ids: set | None, *, ssh_keys_exempt: bool = True
+    account: dict[str, Any], exempt_ids: set[Any] | None, *, ssh_keys_exempt: bool = True
 ) -> bool:
     """True si la cuenta nunca debe contar como vencida/no-compliant, sin
     importar hace cuánto rotó: llaves SSH (`secretType == "key"`, no rotan
@@ -152,7 +152,7 @@ def _is_rotation_exempt(
 
 
 def _account_overdue(
-    sm: dict,
+    sm: dict[str, Any],
     platform_id: str,
     platform_days: dict[str, int],
     default_days: int,
@@ -173,11 +173,11 @@ def _account_overdue(
 
 
 def analyze_accounts(
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     disabled_stale_days: int = DEFAULT_DISABLED_STALE_DAYS,
     platform_days: dict[str, int] | None = None,
-    exempt_ids: set | None = None,
-) -> dict:
+    exempt_ids: set[Any] | None = None,
+) -> dict[str, Any]:
     """
     Métricas agregadas de la lista cruda de `/API/Accounts`:
       total, failed (status Failure), failed_ids (set), auto_managed,
@@ -191,10 +191,10 @@ def analyze_accounts(
       independiente de PAM Web Console contra el mismo umbral que ve el operador).
     """
     total = len(accounts)
-    status_counts: Counter = Counter()
-    by_platform: Counter = Counter()
-    age_change: Counter = Counter()
-    failed_ids: set = set()
+    status_counts: Counter[Any] = Counter()
+    by_platform: Counter[Any] = Counter()
+    age_change: Counter[Any] = Counter()
+    failed_ids: set[Any] = set()
     auto_managed = 0
     never_changed = 0
     no_platform = 0
@@ -247,7 +247,7 @@ def analyze_accounts(
     }
 
 
-def analyze_safes(safes: list[dict]) -> dict:
+def analyze_safes(safes: list[dict[str, Any]]) -> dict[str, Any]:
     """
     Métricas de la lista cruda de `/API/Safes` (sin includeAccounts, así que
     no hay conteo de cuentas por safe):
@@ -256,7 +256,7 @@ def analyze_safes(safes: list[dict]) -> dict:
     total = len(safes)
     olac_count = 0
     no_cpm_count = 0
-    retention: Counter = Counter()
+    retention: Counter[Any] = Counter()
 
     for s in safes:
         if s.get("olacEnabled") or s.get("OLACEnabled"):
@@ -274,7 +274,9 @@ def analyze_safes(safes: list[dict]) -> dict:
     }
 
 
-def analyze_platforms(platforms: list[dict], accounts_by_platform: Counter) -> dict:
+def analyze_platforms(
+    platforms: list[dict[str, Any]], accounts_by_platform: Counter[Any]
+) -> dict[str, Any]:
     """
     Métricas de la lista cruda de `/API/Platforms`:
       total, active, custom (id != platformBaseID), no_periodic_rotation
@@ -309,9 +311,9 @@ def analyze_platforms(platforms: list[dict], accounts_by_platform: Counter) -> d
     }
 
 
-def accounts_by_month(accounts: list[dict]) -> list[tuple[str, int]]:
+def accounts_by_month(accounts: list[dict[str, Any]]) -> list[tuple[str, int]]:
     """Altas de cuentas agrupadas por mes de `createdTime`, sin huecos."""
-    by_month: Counter = Counter()
+    by_month: Counter[Any] = Counter()
     for acc in accounts:
         created = _to_datetime(acc.get("createdTime"))
         if created:
@@ -347,15 +349,67 @@ _CPM_REASON_LABELS = {
 _CPM_REASON_EXCLUDED = {"no reason", "solicitud del cliente", ""}
 
 
-def compliance_breakdown(
-    accounts: list[dict],
+def _classify_compliance(
+    accounts: list[dict[str, Any]],
     *,
-    policy_failure_ids: set,
-    filter_counts: dict,
+    policy_failure_ids: set[Any],
+    platform_days: dict[str, int] | None,
+    default_stale_days: int,
+    exempt_ids: set[Any] | None,
+) -> tuple[set[Any], int, int]:
+    """(ids no-compliant, disabled_stale, active_overdue) — el criterio
+    exacto por cuenta que documenta `compliance_breakdown`."""
+    platform_days = platform_days or {}
+    now = datetime.now(UTC)
+    non_compliant_ids: set[Any] = set()
+    disabled_stale = 0
+    active_overdue = 0
+    for acc in accounts:
+        acc_id = acc.get("id")
+        sm = acc.get("secretManagement") or {}
+        platform_id = acc.get("platformId") or ""
+        overdue, _ = _account_overdue(sm, platform_id, platform_days, default_stale_days, now)
+        overdue = overdue and not _is_rotation_exempt(acc, exempt_ids)
+        if overdue:
+            if sm.get("automaticManagementEnabled"):
+                active_overdue += 1
+            else:
+                disabled_stale += 1
+        if overdue or acc_id in policy_failure_ids:
+            non_compliant_ids.add(acc_id)
+    return non_compliant_ids, disabled_stale, active_overdue
+
+
+def non_compliant_account_ids(
+    accounts: list[dict[str, Any]],
+    *,
+    policy_failure_ids: set[Any],
     platform_days: dict[str, int] | None = None,
     default_stale_days: int = DEFAULT_DISABLED_STALE_DAYS,
-    exempt_ids: set | None = None,
-) -> dict:
+    exempt_ids: set[Any] | None = None,
+) -> set[Any]:
+    """Ids de las cuentas no-compliant con el MISMO criterio que
+    `compliance_breakdown` — para desgloses (ej. la tabla por plataforma
+    del reporte ITR) que tienen que sumar lo mismo que el % general."""
+    ids, _, _ = _classify_compliance(
+        accounts,
+        policy_failure_ids=policy_failure_ids,
+        platform_days=platform_days,
+        default_stale_days=default_stale_days,
+        exempt_ids=exempt_ids,
+    )
+    return ids
+
+
+def compliance_breakdown(
+    accounts: list[dict[str, Any]],
+    *,
+    policy_failure_ids: set[Any],
+    filter_counts: dict[str, Any],
+    platform_days: dict[str, int] | None = None,
+    default_stale_days: int = DEFAULT_DISABLED_STALE_DAYS,
+    exempt_ids: set[Any] | None = None,
+) -> dict[str, Any]:
     """
     Compliance EXACTO por cuenta — no una aproximación por suma de
     conteos (versión anterior a 2026-09-17): no-compliant si CyberArk la
@@ -385,27 +439,13 @@ def compliance_breakdown(
     if total == 0:
         return {"compliant": 0, "compliant_pct": 0.0, "categories": {}}
 
-    platform_days = platform_days or {}
-    now = datetime.now(UTC)
-    non_compliant_ids: set = set()
-    disabled_stale = 0
-    active_overdue = 0
-
-    for acc in accounts:
-        acc_id = acc.get("id")
-        sm = acc.get("secretManagement") or {}
-        platform_id = acc.get("platformId") or ""
-        overdue, _ = _account_overdue(sm, platform_id, platform_days, default_stale_days, now)
-        overdue = overdue and not _is_rotation_exempt(acc, exempt_ids)
-        is_policy_failure = acc_id in policy_failure_ids
-        if overdue:
-            if sm.get("automaticManagementEnabled"):
-                active_overdue += 1
-            else:
-                disabled_stale += 1
-        if overdue or is_policy_failure:
-            non_compliant_ids.add(acc_id)
-
+    non_compliant_ids, disabled_stale, active_overdue = _classify_compliance(
+        accounts,
+        policy_failure_ids=policy_failure_ids,
+        platform_days=platform_days,
+        default_stale_days=default_stale_days,
+        exempt_ids=exempt_ids,
+    )
     compliant = total - len(non_compliant_ids)
     return {
         "compliant": compliant,
@@ -423,7 +463,7 @@ def compliance_breakdown(
 
 
 # columnas curadas comunes a las filas navegables de Compliance
-def _compliance_row(acc: dict) -> dict:
+def _compliance_row(acc: dict[str, Any]) -> dict[str, Any]:
     sm = acc.get("secretManagement") or {}
     return {
         "id": acc.get("id"),
@@ -436,7 +476,7 @@ def _compliance_row(acc: dict) -> dict:
     }
 
 
-def compliance_rows(accounts: list[dict]) -> list[dict]:
+def compliance_rows(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Filas navegables para una lista de cuentas YA filtrada por un
     savedFilter de CyberArk (PolicyFailures/DisabledPasswordByUser/
     DisabledPasswordByCPM/Locked) — alimenta la sección Compliance
@@ -447,15 +487,15 @@ def compliance_rows(accounts: list[dict]) -> list[dict]:
 
 
 def _overdue_rows(
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     platform_days: dict[str, int],
     default_stale_days: int,
     *,
     managed: bool,
-    exempt_ids: set | None = None,
-) -> list[dict]:
+    exempt_ids: set[Any] | None = None,
+) -> list[dict[str, Any]]:
     now = datetime.now(UTC)
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for acc in accounts:
         sm = acc.get("secretManagement") or {}
         if bool(sm.get("automaticManagementEnabled")) != managed:
@@ -476,11 +516,11 @@ def _overdue_rows(
 
 
 def disabled_stale_rows(
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     default_stale_days: int,
     platform_days: dict[str, int] | None = None,
-    exempt_ids: set | None = None,
-) -> list[dict]:
+    exempt_ids: set[Any] | None = None,
+) -> list[dict[str, Any]]:
     """Filas navegables de la categoría `DisabledStale` de
     `compliance_breakdown` — mismo criterio exacto (gestión deshabilitada
     + vencida contra la política de su plataforma, o el default del
@@ -493,11 +533,11 @@ def disabled_stale_rows(
 
 
 def active_overdue_rows(
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     default_stale_days: int,
     platform_days: dict[str, int] | None = None,
-    exempt_ids: set | None = None,
-) -> list[dict]:
+    exempt_ids: set[Any] | None = None,
+) -> list[dict[str, Any]]:
     """Filas navegables de la categoría `ActiveOverdue` (2026-09-17) —
     cuentas con gestión automática ACTIVA que igual están vencidas contra
     la política de su plataforma (o el default del tenant): CyberArk
@@ -510,15 +550,15 @@ def active_overdue_rows(
 
 
 def account_compliance(
-    account: dict,
+    account: dict[str, Any],
     *,
     is_policy_failure: bool,
     default_stale_days: int,
     platform_days: dict[str, int] | None = None,
     last_changed: datetime | None = None,
-    exempt_ids: set | None = None,
+    exempt_ids: set[Any] | None = None,
     ssh_keys_exempt: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     """Compliance de UNA cuenta puntual — mismo criterio EXACTO que
     `compliance_breakdown`, para el badge/card del detalle de cuenta.
     Devuelve `{"compliant", "age_days", "threshold_days", "reasons"}` —
@@ -567,7 +607,7 @@ def account_compliance(
     }
 
 
-def analyze_cpm_errors(accounts: list[dict], failed_ids: set) -> dict:
+def analyze_cpm_errors(accounts: list[dict[str, Any]], failed_ids: set[Any]) -> dict[str, Any]:
     """
     Desglosa las cuentas en estado Failure entre las que el CPM sigue
     reintentando (automaticManagementEnabled=true) y las que ya desactivó,
@@ -575,7 +615,7 @@ def analyze_cpm_errors(accounts: list[dict], failed_ids: set) -> dict:
     """
     active_retry = 0
     given_up = 0
-    reasons: Counter = Counter()
+    reasons: Counter[Any] = Counter()
     for acc in accounts:
         if acc.get("id") not in failed_ids:
             continue
@@ -599,13 +639,15 @@ def analyze_cpm_errors(accounts: list[dict], failed_ids: set) -> dict:
     }
 
 
-def failed_accounts_rows(accounts: list[dict], failed_ids: set) -> list[dict]:
+def failed_accounts_rows(
+    accounts: list[dict[str, Any]], failed_ids: set[Any]
+) -> list[dict[str, Any]]:
     """Detalle por cuenta de las que están en `failed_ids` (mismo criterio
     de "qué es un error" que `analyze_cpm_errors` — una sola fuente de
     verdad). Alimenta la sección Troubleshooting: a diferencia de
     `analyze_cpm_errors`, que sólo agrega, esto devuelve filas navegables.
     """
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for acc in accounts:
         if acc.get("id") not in failed_ids:
             continue
@@ -640,7 +682,7 @@ COMPONENT_NAMES = {
 }
 
 
-def analyze_sessions(sessions: list[dict] | None) -> dict:
+def analyze_sessions(sessions: list[dict[str, Any]] | None) -> dict[str, Any]:
     """
     sessions: `client.live_sessions()` (None si la llamada falló — degrada,
     mismo criterio que `analyze_components`).
@@ -654,7 +696,7 @@ def analyze_sessions(sessions: list[dict] | None) -> dict:
     return {"available": True, "total": len(sessions), "by_protocol": by_protocol}
 
 
-def analyze_components(components_raw: dict) -> dict:
+def analyze_components(components_raw: dict[str, Any]) -> dict[str, Any]:
     """
     components_raw: {component_id: [ {...instancia...}, ... ] | None}
     Devuelve {component_id: {available, total_instances, connected,

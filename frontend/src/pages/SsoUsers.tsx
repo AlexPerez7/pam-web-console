@@ -8,11 +8,36 @@ import { api } from "@/lib/api";
 import { dash } from "@/lib/format";
 import type { IdentityUserRow, IdentityUsersResponse } from "@/lib/types";
 
+// Tarjeta en celular: usuario / nombre; email; estado
 const cols: Column<IdentityUserRow>[] = [
-  { key: "username", header: "Usuario", render: (u) => dash(u.username), sortValue: (u) => u.username },
-  { key: "displayName", header: "Nombre", render: (u) => dash(u.displayName), sortValue: (u) => u.displayName },
-  { key: "email", header: "Email", render: (u) => dash(u.email), sortValue: (u) => u.email },
-  { key: "status", header: "Estado", render: (u) => dash(u.status), sortValue: (u) => u.status },
+  {
+    key: "username",
+    header: "Usuario",
+    mobile: "title",
+    render: (u) => dash(u.username),
+    sortValue: (u) => u.username,
+  },
+  {
+    key: "displayName",
+    header: "Nombre",
+    mobile: "subtitle",
+    render: (u) => dash(u.displayName),
+    sortValue: (u) => u.displayName,
+  },
+  {
+    key: "email",
+    header: "Email",
+    mobile: "meta",
+    render: (u) => dash(u.email),
+    sortValue: (u) => u.email,
+  },
+  {
+    key: "status",
+    header: "Estado",
+    mobile: "badge",
+    render: (u) => dash(u.status),
+    sortValue: (u) => u.status,
+  },
 ];
 
 function SsoUsersView({ tenant }: { tenant: string }) {

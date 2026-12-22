@@ -51,6 +51,18 @@ export function relTime(v: unknown): string {
   return d.toLocaleDateString("es", { year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
+/** "en 20 min" / "en 3 h" / "en 2 d" para una fecha futura (ej. cuándo vence un
+ *  silencio). "vencido" si ya pasó. "—" si no hay. */
+export function relFuture(v: unknown): string {
+  const d = toDate(v);
+  if (!d) return "—";
+  const min = Math.round((d.getTime() - Date.now()) / 60000);
+  if (min < 1) return "vencido";
+  if (min < 60) return `en ${min} min`;
+  if (min < 60 * 24) return `en ${Math.round(min / 60)} h`;
+  return `en ${Math.round(min / (60 * 24))} d`;
+}
+
 const ALERO_ROLE_LABELS: Record<string, string> = {
   TenantAdmin: "Administrator",
   VendorManager: "Vendor Manager",

@@ -54,7 +54,7 @@ export function IdleGuard() {
     };
     for (const e of EVENTS) window.addEventListener(e, onActivity, { passive: true });
 
-    const tick = setInterval(() => {
+    const check = () => {
       const idle = Date.now() - readLast();
       if (idle >= IDLE_MS) {
         if (!loggingOut.current) {
@@ -66,10 +66,20 @@ export function IdleGuard() {
       } else {
         setRemaining(null);
       }
-    }, 1000);
+    };
+    const tick = setInterval(check, 1000);
+    // Al volver a la app (celular en segundo plano, pestaña oculta) el
+    // intervalo pudo estar pausado horas: se revisa YA, antes de que el
+    // primer toque cuente como actividad y extienda una sesión vencida
+    // (docs/specs/pwa.md, tanda 2).
+    const onVisible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       for (const e of EVENTS) window.removeEventListener(e, onActivity);
+      document.removeEventListener("visibilitychange", onVisible);
       clearInterval(tick);
     };
   }, []);

@@ -19,6 +19,8 @@ import logging
 import smtplib
 from dataclasses import dataclass, field
 from email.message import EmailMessage
+from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -73,7 +75,7 @@ _CARD_STYLE = {
 class Notification:
     """Un aviso, independiente del canal: Teams lo arma como Adaptive Card
     (`_adaptive_card`) y el email como texto plano (`render_text`), desde la
-    misma estructura (docs/specs/alert-delivery.md, puntos 3 y 7)."""
+    misma estructura (docs/specs/done/alert-delivery.md, puntos 3 y 7)."""
 
     title: str
     # critical / warning / info / good (resuelta, heartbeat OK)
@@ -81,7 +83,28 @@ class Notification:
     facts: list[tuple[str, str]] = field(default_factory=list)
     link: str = ""
     link_label: str = "Abrir en PAM Web Console"
+    # botones adicionales (etiqueta, url), ej. el mismo destino por otra URL de la UI
+    extra_links: list[tuple[str, str]] = field(default_factory=list)
     footer: str = ""
+
+
+def ui_actions(path: str, label: str = "Abrir en PAM Web Console") -> list[tuple[str, str]]:
+    """Botones (etiqueta, url) hacia `path` de la UI, uno por cada URL base de
+    `PAM_ALERTS_UI_BASE_URL` (separadas por coma). Con una sola va sin
+    aclaración; con varias cada etiqueta lleva el host para distinguirlas.
+    Vacío si no hay URL base."""
+    bases = [b.strip().rstrip("/") for b in get_settings().alerts_ui_base_url.split(",")]
+    bases = [b for b in bases if b]
+    if len(bases) <= 1:
+        return [(label, f"{b}{path}") for b in bases]
+    return [(f"{label} ({urlparse(b).hostname or b})", f"{b}{path}") for b in bases]
+
+
+def with_actions(actions: list[tuple[str, str]], **kw) -> Notification:
+    """Arma un `Notification` cuyo primer botón es `link` y el resto `extra_links`."""
+    if not actions:
+        return Notification(**kw)
+    return Notification(link=actions[0][1], link_label=actions[0][0], extra_links=actions[1:], **kw)
 
 
 def render_text(n: Notification) -> str:
@@ -90,19 +113,20 @@ def render_text(n: Notification) -> str:
     lines = [f"{k}: {v}" for k, v in n.facts]
     if n.link:
         lines.append(f"{n.link_label}: {n.link}")
+    lines += [f"{label}: {url}" for label, url in n.extra_links]
     if n.footer:
         lines += ["", f"-- {n.footer}"]
     return "\n".join(lines)
 
 
-def _adaptive_card(n: Notification) -> dict:
+def _adaptive_card(n: Notification) -> dict[str, Any]:
     """La plantilla de Teams "Enviar alertas de webhook a un chat" exige
     que el POST sea una Adaptive Card válida (no un JSON plano cualquiera)
     — lo dice la propia pantalla de configuración del flujo.
 
     Título dentro de un `Container` coloreado por severidad, los datos en un
     `FactSet`, botón al lugar donde se atiende y el pie en texto chico."""
-    header: list[dict] = [
+    header: list[dict[str, Any]] = [
         {
             "type": "TextBlock",
             "text": n.title,
@@ -111,7 +135,7 @@ def _adaptive_card(n: Notification) -> dict:
             "wrap": True,
         }
     ]
-    body: list[dict] = [
+    body: list[dict[str, Any]] = [
         {
             "type": "Container",
             "style": _CARD_STYLE.get(n.severity, "default"),
@@ -136,14 +160,17 @@ def _adaptive_card(n: Notification) -> dict:
                 "wrap": True,
             }
         )
-    card: dict = {
+    card: dict[str, Any] = {
         "type": "AdaptiveCard",
         "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
         "version": "1.4",
         "body": body,
     }
     if n.link:
-        card["actions"] = [{"type": "Action.OpenUrl", "title": n.link_label, "url": n.link}]
+        buttons = [(n.link_label, n.link), *n.extra_links]
+        card["actions"] = [
+            {"type": "Action.OpenUrl", "title": label, "url": url} for label, url in buttons
+        ]
     return card
 
 
@@ -188,7 +215,7 @@ async def send(n: Notification) -> bool:
     lo entregó, o si no hay ningún canal configurado (no hay nada que
     reintentar); False si hay canales configurados y todos fallaron. Con
     False, el motor deja el aviso pendiente y lo reintenta en la próxima
-    corrida (docs/specs/alert-delivery.md)."""
+    corrida (docs/specs/done/alert-delivery.md)."""
     results = await asyncio.gather(_send_email(n.title, render_text(n)), _send_teams(n))
     configured = [r for r in results if r is not None]
     return not configured or any(configured)

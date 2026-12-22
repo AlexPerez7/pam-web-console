@@ -35,11 +35,11 @@ vendorizado directo:
   comentario al inicio de ese archivo para el detalle.
 - `vendor/defines.h`: reemplazo del `defines.h` original — el propio
   autor había dejado estos mismos typedefs portables **comentados** en
-  el archivo real (como si hubiera anticipado portarlo), acá quedan
+  el archivo real (como si hubiera anticipado portarlo), aquí quedan
   activos en vez de `#include <windows.h>`.
 
 **No se vendorizó** `screenpressor.cpp`/`.h` (driver del códec de Video
-for Windows, la interfaz que usa Windows Media Player — no aplica acá,
+for Windows, la interfaz que usa Windows Media Player — no aplica aquí,
 `main.cpp` llama directo a `ScreenCodec`), `conf.h`/`.cpp` (configuración
 vía Registro de Windows, no aplica), ni los recursos `.rc`/`.def`/`.bmp`
 específicos del driver de Windows.

@@ -1,6 +1,6 @@
 """component_instances_seen: última vez que PAM Web Console vio conectada cada
 instancia de un componente, para que `component_down` no alerte por
-instancias fantasma (docs/specs/alert-delivery.md, req. 7).
+instancias fantasma (docs/specs/done/alert-delivery.md, req. 7).
 
 Además cierra sin aviso las alertas `component_down` abiertas: casi todas
 eran instancias fantasma que con la regla nueva dejan de contar, y

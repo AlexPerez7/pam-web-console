@@ -4,7 +4,7 @@ report_builder.py - Telemetry Reporter (ITR)
 Prepara los datos a partir de las métricas calculadas en analysis.py y
 renderiza el reporte con Jinja2 (plantillas en templates/, ver
 templates/report.html.j2). Este módulo solo arma el "contexto" (dicts/listas
-listas para iterar en el template) - el HTML/CSS/JS en sí no vive acá.
+listas para iterar en el template) - el HTML/CSS/JS en sí no vive aquí.
 Usa Chart.js vía CDN (se carga en el navegador del que abre el HTML, no en
 este script). La navegación por pestañas (Overview / Sesiones / Components /
 Users / Safes / Platforms / Accounts / KPI's / Findings) imita la estructura
@@ -21,7 +21,11 @@ from datetime import UTC, datetime
 
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescape
 
-from app.itr.analysis import COMPONENT_NAME_MAP
+from app.itr.analysis import COMPONENT_NAME_MAP, report_tz, report_tz_label
+from app.itr.infra_data import CERT_WARN_DAYS
+
+# Un HealthCheck más viejo que esto ya no describe el mes del reporte.
+INFRA_STALE_DAYS = 31
 
 REPORT_TITLE = "Telemetry Reporter"
 REPORT_ACRONYM = "ITR"
@@ -34,11 +38,11 @@ TAB_ORDER = [
     ("overview", "Resumen"),
     ("sessions", "Sesiones"),
     ("components", "Componentes"),
-    ("users", "Users"),
+    ("users", "Usuarios"),
     ("safes", "Safes"),
-    ("platforms", "Platforms"),
-    ("accounts", "Accounts"),
-    ("kpis", "KPI's"),
+    ("platforms", "Plataformas"),
+    ("accounts", "Cuentas"),
+    ("kpis", "KPIs"),
     ("findings", "Hallazgos"),
     ("infra", "Infraestructura"),
 ]
@@ -69,6 +73,15 @@ def client_templates_dir_for(tenant_id):
     return path if os.path.isdir(path) else None
 
 
+def client_has_template(client_templates_dir, name):
+    """True si el override del cliente trae `name` (ej. un parcial extra
+    que la plantilla base incluye con `ignore missing`) - permite calcular
+    datos extra sólo para los clientes que los muestran."""
+    return bool(client_templates_dir) and os.path.isfile(
+        os.path.join(client_templates_dir, *name.split("/"))
+    )
+
+
 def _make_jinja_env(client_templates_dir=None):
     """
     Arma el Environment de Jinja2 para un reporte puntual. Si
@@ -90,15 +103,63 @@ def _make_jinja_env(client_templates_dir=None):
         # descripciones de Safe, hostnames de conectores, etc.) y no son de
         # confianza - cualquiera con permiso para crear una cuenta/Safe/
         # plataforma podría nombrarla con HTML/JS embebido. NUNCA desactivar.
-        # Los valores que van dentro de <script> (gráficos) no pasan por acá -
+        # Los valores que van dentro de <script> (gráficos) no pasan por aquí -
         # esos usan el filtro |tojson, pensado justo para ese contexto.
         autoescape=select_autoescape(enabled_extensions=("html", "j2"), default_for_string=True),
         trim_blocks=True,
         lstrip_blocks=True,
     )
     env.filters["si_no"] = lambda v: "Sí" if v else "No"
+    env.filters["estado"] = estado_es
     env.filters["finding_headline"] = _finding_headline
     return env
+
+
+# Estados y tipos que devuelve la API de CyberArk en inglés -> texto del
+# reporte (que va al cliente, en español). Los tipos técnicos (EPVUser,
+# OAuth2, nombres de plataforma, permisos de Safe) se dejan como los
+# muestra CyberArk. Lo que no está en el mapa sale tal cual.
+_ESTADOS_ES = {
+    "active": "Activo",
+    "inactive": "Inactivo",
+    "enabled": "Habilitado",
+    "disabled": "Deshabilitado",
+    "suspended": "Suspendido",
+    "not invited": "No invitado",
+    "invited": "Invitado",
+    "running": "En ejecución",
+    "stopped": "Detenido",
+    "enable": "Sí",
+    "disable": "No",
+    "user": "Usuario",
+    "group": "Grupo",
+    "role": "Rol",
+    "success": "Exitosa",
+    "failure": "Falla",
+    "in process": "En proceso",
+    "initializing": "Inicializando",
+    "downloaded": "Descargado",
+    "not found": "No encontrado",
+}
+
+# Categorías del gráfico de desglose de cumplimiento (claves de
+# `app.analysis.compliance_breakdown`).
+_COMPLIANCE_CATEGORY_ES = {
+    "Compliant": "Cumple",
+    "PolicyFailures": "Falla de política",
+    "DisabledStale": "Deshabilitada y vencida",
+    "ActiveOverdue": "Gestionada pero vencida",
+    "DisableByUser": "Deshabilitada por un operador",
+    "DisableByCPM": "Deshabilitada por el CPM",
+    "Locked": "Bloqueada",
+}
+
+
+def estado_es(value):
+    """Filtro `estado` de las plantillas (ver `_ESTADOS_ES`)."""
+    if value is None:
+        return value
+    return _ESTADOS_ES.get(str(value).strip().lower(), value)
 
 
 def _find_logo(base_name):
@@ -139,17 +200,17 @@ def _counter_to_chart_data(counter):
 
 
 # Orden de categorías en la pestaña Findings - las que suelen ser más
-# urgentes primero. Cualquier categoría no listada acá (no debería pasar)
+# urgentes primero. Cualquier categoría no listada aquí (no debería pasar)
 # se agrega al final, en el orden en que aparezca.
 _FINDINGS_CATEGORY_ORDER = [
     "Cumplimiento",
     "Infraestructura",
     "Safes",
-    "Platforms",
+    "Plataformas",
     "Componentes",
-    "Accounts",
-    "Actividad (KPI's)",
-    "Users",
+    "Cuentas",
+    "Actividad (KPIs)",
+    "Usuarios",
     "Licencias",
     "General",
 ]
@@ -169,11 +230,11 @@ _FINDINGS_CATEGORY_ICONS = {
     "Cumplimiento": "\U0001f6e1️",
     "Infraestructura": "\U0001f5a5️",
     "Safes": "\U0001f5c4️",
-    "Platforms": "\U0001f9e9",
+    "Plataformas": "\U0001f9e9",
     "Componentes": "⚙️",
-    "Accounts": "\U0001f464",
-    "Actividad (KPI's)": "\U0001f4c8",
-    "Users": "\U0001f465",
+    "Cuentas": "\U0001f464",
+    "Actividad (KPIs)": "\U0001f4c8",
+    "Usuarios": "\U0001f465",
     "Licencias": "\U0001f4c4",
     "General": "\U0001f4cc",
 }
@@ -207,6 +268,32 @@ def _finding_headline(text):
     return None
 
 
+def license_expiry_view(expiration, now=None):
+    """Vencimiento de la licencia para el reporte: fecha legible, días que faltan,
+    clase de color (crit <= 15 días o vencida, warn <= 30, ok) y origen. `None` si
+    no hay fecha o es un valor de relleno (la licencia del lab sale con año 1963).
+    `expiration` es la fecha UTC guardada en el tenant (manual: sin hora)."""
+    if expiration is None or expiration.year < 2000:
+        return None
+    now = now or datetime.now(UTC)
+    exp = expiration if expiration.tzinfo else expiration.replace(tzinfo=UTC)
+    days = int((exp - now).total_seconds() // 86400)
+    if days < 0:
+        cls, text = "crit", f"Vencida hace {-days} día{'s' if days != -1 else ''}"
+    elif days <= 15:
+        cls, text = "crit", f"Vence en {days} día{'s' if days != 1 else ''}"
+    elif days <= 30:
+        cls, text = "warn", f"Vence en {days} días"
+    else:
+        cls, text = "ok", f"Faltan {days} días"
+    return {
+        "date": expiration.strftime("%d-%m-%Y"),
+        "days": days,
+        "cls": cls,
+        "text": text,
+    }
+
+
 def _build_findings(
     accounts_analysis,
     compliance_breakdown,
@@ -224,6 +311,7 @@ def _build_findings(
     accounts_never_logon_pct,
     infra_summary=None,
     is_cloud=True,
+    license_expiry=None,
 ):
     """Genera hallazgos automáticos a partir de umbrales simples, recorriendo
     todas las pestañas del reporte (no solo Accounts/Compliance como antes).
@@ -232,7 +320,9 @@ def _build_findings(
     info = dato de contexto, no necesariamente un problema)."""
     findings = []
 
-    def add(category, severity, text, tip=None):
+    def add(category, severity, text, tip=None, items=None):
+        # items: detalle opcional (p. ej. los nombres de los Safes afectados)
+        # que se lista bajo el texto en la pestaña Hallazgos.
         findings.append(
             {
                 "category": category,
@@ -242,6 +332,8 @@ def _build_findings(
                 "severity_badge_label": _FINDINGS_SEVERITY_BADGE_LABELS.get(severity, severity),
                 "text": text,
                 "tip": tip,
+                # no "items": en Jinja `f.items` sería el método dict.items
+                "detail_items": list(items or []),
             }
         )
 
@@ -250,16 +342,16 @@ def _build_findings(
     never_verified_pct = round((accounts_analysis["never_verified"] / total) * 100, 1)
     if accounts_analysis["never_verified"] > 0:
         add(
-            "Accounts",
+            "Cuentas",
             "warn",
             f"{accounts_analysis['never_verified']} cuentas ({never_verified_pct}%) nunca fueron verificadas.",
-            tip="Revisar esas cuentas en la pestaña Accounts y forzar una verificación manual (o vía CPM) para confirmar que la contraseña almacenada coincide con la real.",
+            tip="Revisar esas cuentas en la pestaña Cuentas y forzar una verificación manual (o vía CPM) para confirmar que la contraseña almacenada coincide con la real.",
         )
 
     never_changed_pct = round((accounts_analysis["never_changed"] / total) * 100, 1)
     if accounts_analysis["never_changed"] > 0:
         add(
-            "Accounts",
+            "Cuentas",
             "warn",
             f"{accounts_analysis['never_changed']} cuentas ({never_changed_pct}%) nunca fueron gestionadas por el CPM.",
             tip="Confirmar que esas cuentas tengan una plataforma con rotación habilitada y que el CPM tenga permisos sobre su Safe; si es intencional (cuentas excluidas de rotación), documentarlo.",
@@ -267,27 +359,24 @@ def _build_findings(
 
     if accounts_analysis["no_platform"] > 0:
         add(
-            "Accounts",
+            "Cuentas",
             "warn",
             f"{accounts_analysis['no_platform']} cuentas no tienen plataforma asignada.",
             tip="Asignarles una plataforma válida - sin plataforma no pueden ser gestionadas ni rotadas por el CPM.",
         )
 
-    if accounts_never_logon > 0:
-        add(
-            "Accounts",
-            "warn",
-            f"{accounts_never_logon} cuentas ({accounts_never_logon_pct}%) nunca se conectaron vía PSM en el "
-            f"historial disponible - candidatas a revisión (¿siguen siendo necesarias?).",
-            tip="Confirmar con el dueño del Safe si la cuenta sigue en uso; si no, darla de baja para reducir superficie de ataque.",
-        )
+    # "Nunca se conectaron vía PSM" (accounts_never_logon) ya no es un
+    # hallazgo aparte: decía casi lo mismo que "sin actividad vía PSM en los
+    # últimos 30 días" (más abajo), que es el que corresponde a un reporte
+    # mensual (revisión Acme 2026-11-13, punto 5e). El dato sigue como KPI
+    # en la pestaña Cuentas.
 
     if compliance_breakdown["compliant_pct"] < 80:
         add(
             "Cumplimiento",
             "crit",
-            f"El compliance general es de {compliance_breakdown['compliant_pct']}%, por debajo del 80% recomendado.",
-            tip="Revisar el desglose en la pestaña KPI's (PolicyFailures/DisableByUser/DisableByCPM/Locked) para identificar la causa principal y priorizar esas cuentas.",
+            f"El cumplimiento general es de {compliance_breakdown['compliant_pct']}%, por debajo del 80% recomendado.",
+            tip="Revisar en la pestaña KPIs el desglose de cumplimiento y la tabla por plataforma (Cambio vencido, Deshabilitada por el CPM, Safe sin CPM, Falla del CPM) para identificar la causa principal y priorizar esas cuentas.",
         )
 
     if cpm_errors["accounts_with_failed_status"] > 0:
@@ -307,13 +396,31 @@ def _build_findings(
                 tip="Verificar que el servicio de Windows correspondiente esté corriendo en el servidor y que tenga conectividad de red hacia el Vault/Privilege Cloud.",
             )
 
-    connectors_not_ok = sum(1 for c in connectors_analysis if not c["is_ok"])
+    connectors_not_ok = sum(
+        1 for c in connectors_analysis if not c["is_ok"] and not _is_cpm_scanner_connector(c)
+    )
     if connectors_not_ok:
         add(
             "Componentes",
             "crit",
             f"{connectors_not_ok} componente(s) de Connector Management no están en estado operativo (Active/Initializing/Downloaded).",
-            tip="Revisar el estado detallado en la pestaña Components (o el portal de Connector Management) y reiniciar/reinstalar los conectores que sigan fallando.",
+            tip="Revisar el estado detallado en la pestaña Componentes (o el portal de Connector Management) y reiniciar/reinstalar los conectores que sigan fallando.",
+        )
+
+    # El CPM Scanner sólo hace falta para Accounts Discovery: inactivo suele
+    # ser a propósito. Un solo hallazgo informativo, aunque también aparezca
+    # detenido en la pestaña Infraestructura (antes eran dos críticos).
+    scanners_down = sum(
+        1 for c in connectors_analysis if not c["is_ok"] and _is_cpm_scanner_connector(c)
+    )
+    infra_scanner_stopped = (infra_summary or {}).get("scanner_services_stopped", 0)
+    if scanners_down or infra_scanner_stopped:
+        add(
+            "Componentes",
+            "info",
+            f"El CPM Scanner está inactivo en {max(scanners_down, infra_scanner_stopped)} servidor(es).",
+            tip="Sólo es necesario si se usa Accounts Discovery; en ese caso, iniciar el servicio "
+            "'CyberArk Central Policy Manager Scanner' en el servidor del CPM.",
         )
 
     connectors_update_pending = sum(
@@ -345,13 +452,22 @@ def _build_findings(
             tip="Actualizar esos conectores a la última versión disponible desde el portal de SIA.",
         )
 
+    if license_expiry and license_expiry["days"] <= 30:
+        add(
+            "Licencias",
+            "crit" if license_expiry["days"] <= 15 else "warn",
+            f"La licencia de Privilege Cloud {license_expiry['text'].lower()} "
+            f"({license_expiry['date']}).",
+            tip="Coordinar la renovación con CyberArk antes de la fecha de vencimiento.",
+        )
+
     for lic in licenses:
         if lic["pct"] >= 90:
             add(
                 "Licencias",
                 "crit",
                 f"Licencias de '{lic['name']}' al {lic['pct']}% de uso — cerca del límite.",
-                tip="Revisar en Users la lista de candidatos a liberar licencia (usuarios sin login o inactivos hace 30+ días) antes de solicitar licencias adicionales.",
+                tip="Revisar en Usuarios la lista de candidatos a liberar licencia (usuarios sin login o inactivos hace 30+ días) antes de solicitar licencias adicionales.",
             )
 
     if platforms_analysis["no_periodic_rotation"] > 0:
@@ -360,7 +476,7 @@ def _build_findings(
             (platforms_analysis["no_periodic_rotation"] / platforms_total) * 100, 1
         )
         add(
-            "Platforms",
+            "Plataformas",
             "warn",
             f"{platforms_analysis['no_periodic_rotation']} de {platforms_analysis['total']} plataformas "
             f"({rotation_pct}%) permiten cambio manual de contraseña pero no tienen rotación periódica "
@@ -370,7 +486,7 @@ def _build_findings(
 
     if platforms_analysis.get("no_periodic_verification", 0) > 0:
         add(
-            "Platforms",
+            "Plataformas",
             "warn",
             f"{platforms_analysis['no_periodic_verification']} plataforma(s) permiten verificación manual "
             f"pero no verifican la contraseña periódicamente - una contraseña desincronizada puede pasar "
@@ -380,7 +496,7 @@ def _build_findings(
 
     if platforms_analysis.get("no_psm_monitoring", 0) > 0:
         add(
-            "Platforms",
+            "Plataformas",
             "crit",
             f"{platforms_analysis['no_psm_monitoring']} plataforma(s) activas con cuentas no tienen "
             f"'Privileged Session Monitoring and Isolation' - las sesiones de esas cuentas no pasan por el "
@@ -390,7 +506,7 @@ def _build_findings(
 
     if platforms_analysis.get("unused_active", 0) > 0:
         add(
-            "Platforms",
+            "Plataformas",
             "info",
             f"{platforms_analysis['unused_active']} plataforma(s) activas no tienen ninguna cuenta asignada.",
             tip="Desactivar las plataformas que ya no se usan reduce la superficie de configuración a mantener y auditar.",
@@ -401,31 +517,44 @@ def _build_findings(
     )
     if inactive_with_accounts:
         add(
-            "Platforms",
+            "Plataformas",
             "crit",
             f"{inactive_with_accounts} plataforma(s) inactivas tienen cuentas asignadas - esas cuentas no "
             f"pueden rotar ni conectarse vía PSM mientras la plataforma siga inactiva.",
             tip="Reactivar la plataforma si las cuentas siguen en uso, o migrar esas cuentas a una plataforma activa equivalente.",
         )
 
-    if safes_analysis["no_cpm_count"] > 0:
-        safes_total = safes_analysis["total"] or 1
-        no_cpm_pct = round((safes_analysis["no_cpm_count"] / safes_total) * 100, 1)
+    # Sólo Safes con cuentas: uno vacío sin CPM no deja nada sin rotar (en
+    # Acme el hallazgo decía 55 de 65, de los cuales 38 estaban vacíos).
+    no_cpm_with_accounts = safes_analysis.get("no_cpm_with_accounts_count", 0)
+    if no_cpm_with_accounts > 0:
+        with_accounts = safes_analysis.get("with_accounts_count") or 1
+        no_cpm_pct = round((no_cpm_with_accounts / with_accounts) * 100, 1)
         add(
             "Safes",
             "crit",
-            f"{safes_analysis['no_cpm_count']} de {safes_analysis['total']} Safes ({no_cpm_pct}%) no tienen "
-            f"un CPM asignado (Managing CPM vacío) — las cuentas en esas Safes no rotan automáticamente.",
+            f"{no_cpm_with_accounts} de {with_accounts} Safes con cuentas ({no_cpm_pct}%) no tienen "
+            f"un CPM asignado (Managing CPM vacío) — las cuentas en esos Safes no rotan automáticamente.",
             tip="Asignar un CPM a esos Safes (propiedades del Safe > Managing CPM) para que las cuentas que contienen puedan rotar automáticamente.",
+            items=[
+                f"{name} ({n} cuenta{'s' if n != 1 else ''})"
+                for name, n in safes_analysis.get("no_cpm_with_accounts", [])
+            ],
         )
 
-    if safes_analysis["concentrated_admin_count"] > 0:
+    concentrated = safes_analysis["concentrated_admin_count"]
+    if concentrated > 0:
         add(
             "Safes",
             "warn",
-            f"{safes_analysis['concentrated_admin_count']} Safes tienen la administración concentrada en 0 o 1 "
-            f"solo miembro con permiso Manage Safe.",
+            (
+                "1 Safe tiene la administración concentrada"
+                if concentrated == 1
+                else f"{concentrated} Safes tienen la administración concentrada"
+            )
+            + " en 0 o 1 solo miembro con permiso Manage Safe.",
             tip="Agregar al menos un miembro adicional con permiso Manage Safe en esos Safes, para evitar un punto único de falla si esa persona/cuenta deja de estar disponible.",
+            items=safes_analysis.get("concentrated_admin_names", []),
         )
 
     if safes_analysis["empty_count"] > 0:
@@ -439,7 +568,7 @@ def _build_findings(
     suspended_users = sum(1 for r in users_analysis["rows"] if r["status"] == "Suspended")
     if suspended_users:
         add(
-            "Users",
+            "Usuarios",
             "warn",
             f"{suspended_users} usuario(s) están con estado Suspended.",
             tip="Confirmar el motivo de la suspensión y reactivar o dar de baja definitivamente según corresponda.",
@@ -448,11 +577,11 @@ def _build_findings(
     never_login_users = sum(
         1
         for r in users_analysis["rows"]
-        if r["last_login"] == "Nunca" and (is_cloud or not r.get("system_user"))
+        if r["last_login"] == "Nunca" and not _is_non_interactive_user(r)
     )
     if never_login_users:
         add(
-            "Users",
+            "Usuarios",
             "warn",
             (
                 f"{never_login_users} usuario(s) (Identity) nunca iniciaron sesión."
@@ -473,16 +602,16 @@ def _build_findings(
     if account_activity["unused"] > 0:
         unused_pct = round((account_activity["unused"] / activity_total_known) * 100, 1)
         add(
-            "Actividad (KPI's)",
+            "Actividad (KPIs)",
             "warn",
             f"{account_activity['unused']} cuentas ({unused_pct}%) sin actividad vía PSM en los últimos "
             f"{account_activity['window_days']} días.",
-            tip="Evaluar con el dueño del Safe si esas cuentas siguen siendo necesarias, dado que no se usaron vía PSM en el período relevado.",
+            tip="Revisar con el dueño del Safe el uso de esas cuentas: si se acceden por fuera del PSM, si el PSM todavía no está en uso para ellas o si ya no son necesarias.",
         )
 
     if concurrent_sessions["long_session_count"] > 0:
         add(
-            "Actividad (KPI's)",
+            "Actividad (KPIs)",
             "warn",
             f"{concurrent_sessions['long_session_count']} sesión(es) PSM duraron "
             f"{concurrent_sessions['long_session_hours']}+ horas - revisar si quedaron abiertas sin cerrarse "
@@ -492,10 +621,10 @@ def _build_findings(
 
     if concurrent_sessions["off_hours_pct"] >= 30:
         add(
-            "Actividad (KPI's)",
+            "Actividad (KPIs)",
             "info",
             f"{concurrent_sessions['off_hours_pct']}% de las sesiones PSM se iniciaron fuera del horario "
-            f"laboral asumido (Lun-Vie 08:00-18:00 UTC).",
+            f"laboral asumido (Lun-Vie 08:00-18:00, hora de {report_tz_label()}).",
             tip="Confirmar si ese uso fuera de horario corresponde a guardias/automatizaciones esperadas, o si amerita revisar accesos inusuales.",
         )
 
@@ -506,7 +635,7 @@ def _build_findings(
         top_pct = round((top["sessions_counted"] / total_sessions) * 100, 1)
         if top_pct >= 65:
             add(
-                "Actividad (KPI's)",
+                "Actividad (KPIs)",
                 "info",
                 f"El servidor PSM {top['server']} concentra el {top_pct}% de las sesiones - desbalanceo entre "
                 f"nodos, evaluar redistribuir carga.",
@@ -514,6 +643,8 @@ def _build_findings(
             )
 
     if infra_summary:
+        # services_stopped ya excluye el CPM Scanner (tiene su hallazgo
+        # informativo en Componentes).
         if infra_summary["services_stopped"] > 0:
             add(
                 "Infraestructura",
@@ -522,19 +653,75 @@ def _build_findings(
                 f"servidores relevados.",
                 tip="Iniciar los servicios detenidos desde el servidor correspondiente y revisar el Event Viewer de Windows para la causa raíz antes de reiniciarlos.",
             )
-        if infra_summary["certs_expiring"] > 0:
+        cert_tip = "Renovar esos certificados antes de su vencimiento para evitar cortes de conectividad RDP o de la federación con Entra ID."
+        certs_urgent = infra_summary.get("certs_urgent", 0)
+        certs_soon = infra_summary["certs_expiring"] - certs_urgent
+        if certs_urgent > 0:
             add(
                 "Infraestructura",
                 "crit",
-                f"{infra_summary['certs_expiring']} certificado(s) (RDP/Entra ID) vencen en menos de 30 "
-                f"días o ya vencieron.",
-                tip="Renovar esos certificados antes de su vencimiento para evitar cortes de conectividad RDP o de la federación con Entra ID.",
+                f"{certs_urgent} certificado(s) (RDP/Entra ID) vencen en menos de 30 días o ya vencieron.",
+                tip=cert_tip,
+            )
+        if certs_soon > 0:
+            add(
+                "Infraestructura",
+                "warn",
+                f"{certs_soon} certificado(s) (RDP/Entra ID) vencen en menos de {CERT_WARN_DAYS} días.",
+                tip=cert_tip,
+            )
+        for s in infra_summary.get("stale_servers", []):
+            add(
+                "Infraestructura",
+                "warn",
+                f"Los datos de infraestructura de {s['hostname']} son de hace {s['age_days']} días "
+                f"(relevados el {s['checked_at']}): pueden no reflejar el estado actual.",
+                tip="Volver a correr el script HealthCheck en ese servidor y subir el JSON antes de generar el reporte.",
+            )
+        missing = infra_summary.get("missing_hosts", [])
+        if missing:
+            add(
+                "Infraestructura",
+                "warn",
+                f"Sin datos de infraestructura de {len(missing)} servidor(es) con componentes de "
+                f"CyberArk: {', '.join(missing)}.",
+                tip="Correr el script HealthCheck también en esos servidores y subir el JSON, para que el relevamiento cubra toda la instalación.",
             )
 
     if not findings:
         add("General", "ok", "No se detectaron desvíos relevantes con los umbrales configurados.")
 
     return findings
+
+
+def _is_cpm_scanner_connector(row):
+    """Fila de Connector Management del CPM Scanner (acronym "cpm scanner")."""
+    text = f"{row.get('acronym') or ''} {row.get('component_name') or ''}".lower()
+    return "scanner" in text
+
+
+def _is_cpm_scanner_service(name):
+    """Servicio de Windows "CyberArk Central Policy Manager Scanner"."""
+    return "scanner" in str(name or "").lower()
+
+
+# Tipos de usuario de Identity que son integraciones (OAuth2 de Alero/SIA/
+# SWS, service users de CyberArk), no personas: nunca inician sesión
+# interactiva, así que "nunca se logueó" no es un hallazgo para ellos.
+_NON_INTERACTIVE_USER_TYPES = {"oauth2", "cyberarkserviceuser"}
+
+
+def _is_non_interactive_user(row):
+    """True para usuarios que no son personas: componentes y predefinidos
+    (`system_user`), integraciones de Identity (OAuth2, CyberArkServiceUser)
+    y los `*-integration-user$` que crea CyberArk. En Acme el hallazgo
+    contaba 6 usuarios "que nunca iniciaron sesión" y 5 eran de este tipo."""
+    if row.get("system_user"):
+        return True
+    if str(row.get("user_type") or "").lower() in _NON_INTERACTIVE_USER_TYPES:
+        return True
+    local_part = str(row.get("username") or "").split("@", 1)[0]
+    return local_part.endswith("$")
 
 
 def _group_findings(findings):
@@ -594,9 +781,13 @@ def build_html_report(
     client_templates_dir=None,
     deployment="privilege_cloud",
     data_warnings=None,
+    accounts_detail=None,
+    license_expiration=None,
 ):
 
-    generated_on = datetime.now().strftime("%d-%m-%Y %H:%M")
+    # En la zona del reporte: datetime.now() a secas daba la hora del
+    # contenedor (UTC), no la local.
+    generated_on = datetime.now(report_tz()).strftime("%d-%m-%Y %H:%M")
     excluded_tabs = excluded_tabs or set()
     # is_cloud=False (PAM Self-Hosted): no hay Identity ni endpoint de
     # licencias; las plantillas ocultan/reemplazan las secciones de Cloud
@@ -625,6 +816,8 @@ def build_html_report(
         "Desconocido": "#8a9095",
     }
     status_colors = [status_color_map.get(label, "#8a9095") for label in status_labels]
+    # El color se elige con la etiqueta original; lo que se muestra va en español.
+    status_labels = [estado_es(label) for label in status_labels]
 
     top_platforms = accounts_analysis["by_platform"].most_common(15)
     platform_labels = [p[0] for p in top_platforms]
@@ -658,8 +851,8 @@ def build_html_report(
     never_verified_pct = round((accounts_analysis["never_verified"] / total_accounts) * 100, 1)
 
     cat = compliance_breakdown["categories"]
-    compliance_cat_labels = list(cat.keys())
-    compliance_cat_values = [cat[k] for k in compliance_cat_labels]
+    compliance_cat_values = [cat[k] for k in cat]
+    compliance_cat_labels = [_COMPLIANCE_CATEGORY_ES.get(k, k) for k in cat]
 
     # ---- Vista de plataformas: agrega al dict de cada fila los campos
     # presentacionales (clases CSS, fallbacks "-") que antes se calculaban
@@ -718,6 +911,13 @@ def build_html_report(
         v = dict(s)
         v["olac_cls"] = "ok" if s["olac_enabled"] else "muted"
         v["accounts_cls"] = "crit" if s["accounts"] == 0 else ""
+        # Sin CPM y con cuentas: esas cuentas no rotan (mismo criterio que el
+        # hallazgo). Un Safe vacío sin CPM queda en "-".
+        if s["no_cpm"] and s["accounts"] > 0:
+            v["managing_cpm"] = "Sin CPM"
+            v["cpm_cls"] = "crit"
+        else:
+            v["cpm_cls"] = ""
         if s["retention_days"] is not None:
             v["retention_txt"] = f"{s['retention_days']} días"
         elif s["retention_versions"] is not None:
@@ -739,6 +939,7 @@ def build_html_report(
     member_type_counts = safe_members_analysis["by_type"]
     member_type_labels = [k for k, _ in member_type_counts.most_common()]
     member_type_values = [member_type_counts[k] for k in member_type_labels]
+    member_type_labels = [estado_es(k) for k in member_type_labels]
 
     # ---- Bloque de usuarios (Users Details + Users by Type) ----
     if is_cloud:
@@ -769,10 +970,10 @@ def build_html_report(
     ]
     last_logon_counts = Counter()
     for r in users_analysis["rows"]:
-        if r["last_login"] == "No disponible":
+        if r["last_login"] == "No disponible" or _is_non_interactive_user(r):
             continue
         if r["last_login"] == "Nunca" or r["last_login_dt"] is None:
-            last_logon_counts["Nunca se logueó"] += 1
+            last_logon_counts["Nunca inició sesión"] += 1
             continue
         days = (_now_utc - r["last_login_dt"]).days
         for label, max_days, _ in USERS_LAST_LOGON_BUCKETS:
@@ -780,7 +981,9 @@ def build_html_report(
                 last_logon_counts[label] += 1
                 break
 
-    last_logon_labels = [label for label, _, _ in USERS_LAST_LOGON_BUCKETS] + ["Nunca se logueó"]
+    last_logon_labels = [label for label, _, _ in USERS_LAST_LOGON_BUCKETS] + [
+        "Nunca inició sesión"
+    ]
     last_logon_values = [last_logon_counts[label] for label in last_logon_labels]
     last_logon_colors = [color for _, _, color in USERS_LAST_LOGON_BUCKETS] + ["#9aa0a5"]
 
@@ -789,7 +992,7 @@ def build_html_report(
     # calculado por analyze_users(), sin requests extra.
     #  - Cloud: solo EPVUser/ExtUser (= Privileged Standard/External User),
     #    porque son los que consumen licencia -> "candidatos a liberar".
-    #  - Self-Hosted: cualquier usuario real (no de componente), porque acá
+    #  - Self-Hosted: cualquier usuario real (no de componente), porque aquí
     #    el encuadre es "limpieza de usuarios inactivos", no licencias.
     LICENSE_USER_TYPE_LABELS = {
         "EPVUser": "Privileged Standard User",
@@ -846,7 +1049,7 @@ def build_html_report(
     # siempre - es barato y no molesta si no se usan. system_user excluye
     # componentes + predefinidos de CyberArk (Built-InAdmins...) + el propio
     # Service User del reporte (ver analyze_users).
-    _real_users = [r for r in users_analysis["rows"] if not r.get("system_user")]
+    _real_users = [r for r in users_analysis["rows"] if not _is_non_interactive_user(r)]
     users_real_total = len(_real_users)
     users_enabled = sum(1 for r in _real_users if r["status"] == "Enabled")
     users_suspended = sum(1 for r in _real_users if r["status"] == "Suspended")
@@ -868,7 +1071,9 @@ def build_html_report(
     connectors_view = []
     for c in connectors_analysis:
         v = dict(c)
-        v["status_cls"] = "ok" if c["is_ok"] else "crit"
+        v["status_cls"] = (
+            "ok" if c["is_ok"] else ("muted" if _is_cpm_scanner_connector(c) else "crit")
+        )
         v["cpu_txt"] = f"{c['used_cpu']}%" if c["used_cpu"] is not None else "-"
         v["mem_txt"] = f"{c['used_memory']} GB" if c["used_memory"] is not None else "-"
         v["update_cls"] = "muted" if c["update_available"] == "Al día" else "crit"
@@ -899,8 +1104,8 @@ def build_html_report(
         # muestra el motivo real en vez del mensaje genérico de "no
         # configurado", para que quien lea el reporte no pierda tiempo
         # pensando que es un problema del script. sia_connectors_error va
-        # crudo (sin escapar acá) - el autoescape de Jinja2 lo escapa una
-        # sola vez al renderizarlo; escaparlo acá también lo dejaría
+        # crudo (sin escapar aquí) - el autoescape de Jinja2 lo escapa una
+        # sola vez al renderizarlo; escaparlo aquí también lo dejaría
         # doble-escapado.
         sia_connectors_empty_msg = f"No se pudo consultar SIA Connectors: {sia_connectors_error}"
     else:
@@ -928,7 +1133,7 @@ def build_html_report(
         # ComponentVersion sí viene por instancia en ComponentsMonitoringDetails
         # (a diferencia de "actualización pendiente", que esta API no expone
         # para PVWA/CPM/PSM - eso solo existe para Connector Management/SIA,
-        # que son on-prem y sí lo reportan) - se junta acá para mostrarla
+        # que son on-prem y sí lo reportan) - se junta aquí para mostrarla
         # junto a la barra de Componentes Core sin pegarle a la API de nuevo.
         versions = sorted(
             {
@@ -965,25 +1170,32 @@ def build_html_report(
     def _short_license_name(name):
         return (name or "").replace("Privileged ", "").replace(" User", "").strip() or (name or "")
 
+    license_expiry = license_expiry_view(license_expiration)
     licenses_total_capacity = sum(row["total"] for row in licenses_view)
     licenses_capacity_subtitle = (
         " + ".join(f"{row['total']} {_short_license_name(row['name'])}" for row in licenses_view)
         if licenses_view
         else "Sin licencias configuradas"
     )
+    # % de uso sobre el TOTAL contratado (usadas / contratadas), no el
+    # promedio de los % de cada tipo: con 10/55 Standard y 0/25 External el
+    # promedio daba 9.1% y el uso real es 10/80 = 12.5% (Acme, 2026-11-13).
+    licenses_used_total = sum(row["used"] for row in licenses_view)
     licenses_avg_pct = (
-        round(sum(row["pct"] for row in licenses_view) / len(licenses_view), 1)
-        if licenses_view
+        round(licenses_used_total / licenses_total_capacity * 100, 1)
+        if licenses_total_capacity
         else 0.0
     )
-    licenses_avg_pct_cls = (
-        "crit" if licenses_avg_pct >= 90 else ("warn" if licenses_avg_pct >= 70 else "ok")
-    )
-    licenses_avg_pct_subtitle = (
-        "Cerca del límite contratado"
-        if licenses_avg_pct >= 90
-        else ("Uso moderado" if licenses_avg_pct >= 70 else "Uso saludable")
-    )
+    if licenses_avg_pct >= 90:
+        licenses_avg_pct_cls, licenses_avg_pct_subtitle = "crit", "Cerca del límite contratado"
+    elif licenses_avg_pct >= 70:
+        licenses_avg_pct_cls, licenses_avg_pct_subtitle = "warn", "Uso moderado"
+    elif licenses_avg_pct >= 30 or not licenses_view:
+        licenses_avg_pct_cls, licenses_avg_pct_subtitle = "ok", "Uso saludable"
+    else:
+        # Mucha holgura no es un riesgo, pero tampoco "saludable": puede
+        # haber licencias contratadas de más.
+        licenses_avg_pct_cls, licenses_avg_pct_subtitle = "", "Baja utilización de lo contratado"
 
     # ---- KPIs "héroe" de la card de Resumen general (Overview) ----
     hero_failure_count = cpm_errors["accounts_with_failed_status"]
@@ -995,8 +1207,26 @@ def build_html_report(
     hero_components_connected = sum(c["connected"] for c in components_view if c["available"])
     hero_components_total = sum(c["total_instances"] for c in components_view if c["available"])
     hero_components_down = sum(1 for c in components_view if c["available"] and c["disconnected"])
+    # La tarjeta cuenta sólo PSM/CPM, pero no puede decir "Todos conectados"
+    # si hay componentes de Connector Management/SIA no operativos (en
+    # Acme decía "4/4 Todos conectados" junto a un hallazgo crítico de
+    # componentes, ver docs/specs/done/itr-correcciones-acme.md punto 1c).
+    hero_connectors_not_ok = sum(
+        1 for c in connectors_view if not c["is_ok"] and not _is_cpm_scanner_connector(c)
+    ) + sum(1 for c in sia_connectors_view if not c["is_ok"])
+    if hero_components_down:
+        hero_components_cls = "crit"
+        hero_components_subtitle = f"{hero_components_down} desconectado(s)"
+    elif hero_connectors_not_ok:
+        hero_components_cls = "warn"
+        hero_components_subtitle = (
+            f"{hero_connectors_not_ok} conector(es) no operativo(s) en Connector Management/SIA"
+        )
+    else:
+        hero_components_cls = "ok"
+        hero_components_subtitle = "Todos conectados"
 
-    # ---- KPIs "héroe" de la pestaña Components (mismo criterio que arriba,
+    # ---- KPIs "héroe" de la pestaña Componentes (mismo criterio que arriba,
     # sumando Connector Management/SIA que no entran en el hero de Overview) ----
     _CORE_COMPONENT_SHORT_NAME = {
         "PVWA": "PVWA",
@@ -1075,7 +1305,10 @@ def build_html_report(
     infra_servers_view = []
     infra_services_view = []
     infra_disks_view = []
-    services_running = services_stopped = 0
+    # services_stopped NO incluye el CPM Scanner (opcional, va aparte en
+    # scanner_services_stopped): es el número que alimenta el KPI y el
+    # hallazgo crítico de "servicios detenidos".
+    services_running = services_stopped = scanner_services_stopped = 0
     for s in (infra_data or {}).get("servers", []):
         v = dict(s)
         v["cpu_txt"] = f"{s['cpu_pct']}%" if s["cpu_pct"] is not None else "-"
@@ -1084,6 +1317,10 @@ def build_html_report(
             if s["ram_pct"] is not None
             else "-"
         )
+        age = s.get("checked_age_days")
+        v["stale"] = age is not None and age > INFRA_STALE_DAYS
+        v["checked_cls"] = "warn" if v["stale"] else ""
+        v["checked_age_txt"] = f"hace {age} días" if age is not None else ""
         cert = s.get("rdp_certificate")
         v["rdp_cert_cls"] = (
             "crit"
@@ -1094,14 +1331,20 @@ def build_html_report(
 
         for svc in s["services"]:
             is_running = svc["running"]
+            is_scanner = _is_cpm_scanner_service(svc["name"])
             services_running += 1 if is_running else 0
-            services_stopped += 0 if is_running else 1
+            if not is_running:
+                if is_scanner:
+                    scanner_services_stopped += 1
+                else:
+                    services_stopped += 1
             infra_services_view.append(
                 {
                     "hostname": s["hostname"],
                     "name": svc["name"],
                     "status_txt": svc["status_txt"],
-                    "status_cls": "ok" if is_running else "crit",
+                    # El Scanner detenido es opcional (ver _build_findings).
+                    "status_cls": "ok" if is_running else ("muted" if is_scanner else "crit"),
                 }
             )
 
@@ -1151,7 +1394,46 @@ def build_html_report(
     infra_disk_labels = [f"{d['hostname']} {d['unit']}" for d in infra_disks_view]
     infra_disk_values = [d["pct"] for d in infra_disks_view]
 
-    infra_summary = {"services_stopped": services_stopped, "certs_expiring": certs_expiring}
+    certs_urgent = sum(1 for c in rdp_certs_view if c["days_remaining"] < 30)
+    if entra_id_cert_view and entra_id_cert_view["days_remaining"] < 30:
+        certs_urgent += 1
+
+    # Servidores con componentes de CyberArk (Connector Management/SIA) que
+    # no tienen HealthCheck cargado. Sólo se avisa si hay al menos uno
+    # cargado: sin ninguno, la pestaña ya dice "sin datos" y sería ruido
+    # para los tenants que no relevan infraestructura.
+    def _short_host(name):
+        return str(name or "").split(".", 1)[0].strip().lower()
+
+    infra_hosts = {_short_host(s["hostname"]) for s in infra_servers_view}
+    component_hosts = {}
+    for c in [*connectors_view, *sia_connectors_view]:
+        short = _short_host(c.get("host_name"))
+        if short and short != "-":
+            component_hosts.setdefault(short, str(c.get("host_name")).split(".", 1)[0].upper())
+    infra_missing_hosts = (
+        sorted(name for short, name in component_hosts.items() if short not in infra_hosts)
+        if infra_servers_view
+        else []
+    )
+    infra_stale_servers = [
+        {
+            "hostname": s["hostname"],
+            "age_days": s["checked_age_days"],
+            "checked_at": s["checked_at"],
+        }
+        for s in infra_servers_view
+        if s["stale"]
+    ]
+
+    infra_summary = {
+        "services_stopped": services_stopped,
+        "scanner_services_stopped": scanner_services_stopped,
+        "certs_expiring": certs_expiring,
+        "certs_urgent": certs_urgent,
+        "stale_servers": infra_stale_servers,
+        "missing_hosts": infra_missing_hosts,
+    }
 
     # ---- Findings ----
     findings = _build_findings(
@@ -1169,8 +1451,12 @@ def build_html_report(
         concurrent_sessions,
         accounts_never_logon,
         accounts_never_logon_pct,
-        infra_summary=infra_summary if infra_servers_view else None,
+        # Si la pestaña Infraestructura se excluyó, sus hallazgos tampoco van.
+        infra_summary=(
+            infra_summary if infra_servers_view and "infra" not in excluded_tabs else None
+        ),
         is_cloud=is_cloud,
+        license_expiry=license_expiry,
     )
     findings_grouped = _group_findings(findings)
     findings_crit = sum(1 for f in findings if f["severity"] == "crit")
@@ -1203,6 +1489,7 @@ def build_html_report(
         "tab_order": TAB_ORDER,
         "accounts_analysis": accounts_analysis,
         "accounts_table": accounts_table,
+        "accounts_detail": accounts_detail or [],
         "accounts_never_logon": accounts_never_logon,
         "accounts_never_logon_pct": accounts_never_logon_pct,
         "account_activity": account_activity,
@@ -1219,6 +1506,7 @@ def build_html_report(
         "sia_connectors_ok_count": sia_connectors_ok_count,
         "sia_connectors_empty_msg": sia_connectors_empty_msg,
         "licenses_view": licenses_view,
+        "license_expiry": license_expiry,
         "licenses_total_capacity": licenses_total_capacity,
         "licenses_capacity_subtitle": licenses_capacity_subtitle,
         "licenses_avg_pct": licenses_avg_pct,
@@ -1230,6 +1518,8 @@ def build_html_report(
         "hero_components_connected": hero_components_connected,
         "hero_components_total": hero_components_total,
         "hero_components_down": hero_components_down,
+        "hero_components_cls": hero_components_cls,
+        "hero_components_subtitle": hero_components_subtitle,
         "core_components_subtitle": core_components_subtitle,
         "connectors_hosts_subtitle": connectors_hosts_subtitle,
         "components_updates_pending": components_updates_pending,
@@ -1271,6 +1561,10 @@ def build_html_report(
         "infra_empty_msg": infra_empty_msg,
         "services_running": services_running,
         "services_stopped": services_stopped,
+        "infra_missing_hosts": infra_missing_hosts,
+        "infra_stale_days": INFRA_STALE_DAYS,
+        "cert_warn_days": CERT_WARN_DAYS,
+        "report_tz_label": report_tz_label(),
         "certs_expiring": certs_expiring,
         # ---- datos de gráficos (Chart.js, vía |tojson en el <script>) ----
         "status_labels": status_labels,

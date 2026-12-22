@@ -22,11 +22,12 @@ function SystemConnectors({ tenant }: { tenant: string }) {
   });
 
   const cols: Column<SystemConnectorRow>[] = [
-    { key: "host", header: "Host", render: (r) => dash(r.hostname), sortValue: (r) => r.hostname },
-    { key: "ip", header: "IP", render: (r) => dash(r.ip), sortValue: (r) => r.ip },
-    { key: "os", header: "SO", render: (r) => dash(r.os), sortValue: (r) => r.os },
+    { key: "host", mobile: "title", header: "Host", render: (r) => dash(r.hostname), sortValue: (r) => r.hostname },
+    { key: "ip", mobile: "subtitle", header: "IP", render: (r) => dash(r.ip), sortValue: (r) => r.ip },
+    { key: "os", mobile: "meta", header: "SO", render: (r) => dash(r.os), sortValue: (r) => r.os },
     {
       key: "platform",
+      mobile: "meta",
       header: "Plataforma",
       render: (r) => dash(r.platformType),
       sortValue: (r) => r.platformType,
@@ -44,6 +45,7 @@ function SystemConnectors({ tenant }: { tenant: string }) {
     },
     {
       key: "heartbeat",
+      mobile: "meta",
       header: "Último heartbeat",
       render: (r) => relTime(r.lastHeartbeat),
       sortValue: (r) => r.lastHeartbeat ?? "",
@@ -51,6 +53,7 @@ function SystemConnectors({ tenant }: { tenant: string }) {
     { key: "pool", header: "Pool", render: (r) => dash(r.pool), sortValue: (r) => r.pool ?? "" },
     {
       key: "upgrade",
+      mobile: "badge",
       header: "Upgrade",
       render: (r) =>
         r.upgradeAvailable ? (
@@ -90,13 +93,14 @@ function SiaConnectors({ tenant }: { tenant: string }) {
   });
 
   const cols: Column<SiaConnectorRow>[] = [
-    { key: "host", header: "Host", render: (r) => dash(r.hostname), sortValue: (r) => r.hostname },
-    { key: "ip", header: "IP", render: (r) => dash(r.ip), sortValue: (r) => r.ip },
-    { key: "os", header: "SO", render: (r) => dash(r.os), sortValue: (r) => r.os },
-    { key: "status", header: "Estado", render: (r) => dash(r.status), sortValue: (r) => r.status },
-    { key: "version", header: "Versión", render: (r) => dash(r.version), sortValue: (r) => r.version },
+    { key: "host", mobile: "title", header: "Host", render: (r) => dash(r.hostname), sortValue: (r) => r.hostname },
+    { key: "ip", mobile: "subtitle", header: "IP", render: (r) => dash(r.ip), sortValue: (r) => r.ip },
+    { key: "os", mobile: "meta", header: "SO", render: (r) => dash(r.os), sortValue: (r) => r.os },
+    { key: "status", mobile: "badge", header: "Estado", render: (r) => dash(r.status), sortValue: (r) => r.status },
+    { key: "version", mobile: "meta", header: "Versión", render: (r) => dash(r.version), sortValue: (r) => r.version },
     {
       key: "latest",
+      mobile: "meta",
       header: "Versión actual",
       render: (r) =>
         r.isLatestVersion === null ? (

@@ -352,6 +352,9 @@ ul.findings li { margin-bottom: 6px; }
 .finding-card.sev-info { border-left-color: var(--accent); }
 .finding-headline { font-family: var(--mono); font-size: 20px; font-weight: 600; color: var(--primary); margin: 6px 0 2px 0; }
 .finding-text { font-size: 13.5px; color: #4b5157; line-height: 1.5; margin: 0 0 8px 0; }
+.finding-items { font-size: 13px; color: #4b5157; line-height: 1.5; margin: 0 0 8px 0; padding-left: 20px; columns: 2; column-gap: 24px; }
+.finding-items li { break-inside: avoid; }
+@media (max-width: 700px) { .finding-items { columns: 1; } }
 .finding-recommendation {
   display: flex;
   gap: 8px;
@@ -597,7 +600,7 @@ tr.row-never td { background: #f5b7bb; }
 @media (max-width: 480px) {
   /* A este ancho el piso de minmax(280px,1fr) de este grid ya no entra
      entero en un viewport de 320px y desborda - se fuerza una sola columna.
-     (.kpi-hero-row no entra acá: su piso de 130px sí cabe de a 2 en 320px,
+     (.kpi-hero-row no entra aquí: su piso de 130px sí cabe de a 2 en 320px,
      forzarla a 1 columna solo la hacía ocupar más alto sin necesidad). */
   .finding-callout-grid { grid-template-columns: minmax(0, 1fr) !important; }
 

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -63,7 +64,7 @@ def _ok(v):
     return None if isinstance(v, BaseException) else v
 
 
-def _instance_row(inst: dict) -> dict:
+def _instance_row(inst: dict[str, Any]) -> dict[str, Any]:
     """Una instancia de un componente (mismos campos que `GET /components`
     de `app.api.inventory`), para el detalle de System Health."""
     return {
@@ -75,7 +76,7 @@ def _instance_row(inst: dict) -> dict:
     }
 
 
-async def _compute_snapshot(client: CyberArkClient) -> dict:
+async def _compute_snapshot(client: CyberArkClient) -> dict[str, Any]:
     """Calcula el snapshot de un tenant ya autenticado. Cada lectura
     degrada en forma independiente ante una excepción — un endpoint que
     falla (404/403/lo que sea) no debe tapar el resto de los datos del
@@ -133,7 +134,7 @@ async def _compute_snapshot(client: CyberArkClient) -> dict:
 
 async def _cached_snapshot_via_tenant_client(
     tenant_id: str, session: AsyncSession, *, refresh: bool
-) -> dict:
+) -> dict[str, Any]:
     """Para el endpoint por tenant: usa tenant_client (levanta HTTPException
     ante un tenant caído, igual que el resto del proyecto)."""
     key = _cache_key(tenant_id)
@@ -163,7 +164,7 @@ def _friendly_error(e: Exception) -> str:
     return f"error inesperado consultando el tenant ({type(e).__name__})"
 
 
-async def _snapshot_for_fanout(tenant: Tenant, *, refresh: bool) -> dict:
+async def _snapshot_for_fanout(tenant: Tenant, *, refresh: bool) -> dict[str, Any]:
     """Para el fan-out cross-tenant: nunca lanza — devuelve el snapshot
     ({'generated_at', ...}) o {'error': '...'}. Mismo criterio de
     aislamiento que search._search_one (client nuevo por tenant, cerrado
@@ -206,7 +207,7 @@ async def tenant_system_health(
     refresh: bool = Query(False),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     data = await _cached_snapshot_via_tenant_client(tenant_id, session, refresh=refresh)
     await audit.record(
         session,
@@ -225,7 +226,7 @@ async def system_health_all(
     refresh: bool = Query(False),
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     allowed = await rbac.accessible_tenant_ids(op, session)
     tenants = [
         t
@@ -246,8 +247,8 @@ async def system_health_all(
 
     outcomes = await asyncio.gather(*(_snapshot_for_fanout(t, refresh=refresh) for t in tenants))
 
-    rows: list[dict] = []
-    errors: list[dict] = []
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     for tenant, outcome in zip(tenants, outcomes, strict=True):
         if "error" not in outcome:
             rows.append({"tenant": tenant.id, "tenant_name": tenant.name, **outcome})

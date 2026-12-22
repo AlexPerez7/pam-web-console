@@ -2,11 +2,11 @@
 Sync on-demand (con TTL) de la copia local de cuentas (`account_snapshots`)
 que alimenta el filtro por columna server-side de la grilla de Cuentas —
 mismo patrón que el caché del Dashboard/Safes/Platforms, pero en Postgres
-en vez de Redis, porque acá se necesita filtrar/ordenar por campos
+en vez de Redis, porque aquí se necesita filtrar/ordenar por campos
 arbitrarios en SQL, no sólo devolver la lista completa. Ver
 docs/specs/inventory-sync-postgres.md.
 
-Sólo lectura para la grilla: ninguna escritura de PAM Web Console lee de acá, todas
+Sólo lectura para la grilla: ninguna escritura de PAM Web Console lee de aquí, todas
 van en vivo contra CyberArk vía `writeop.run_write`.
 """
 

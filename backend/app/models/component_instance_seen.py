@@ -13,7 +13,7 @@ class ComponentInstanceSeen(Base):
     (CPM, PSM, PVWA...) de un tenant. La usa la regla `component_down`
     (`app/jobs/alerts.py`) para distinguir una caída real de una instancia
     fantasma (dada de baja pero todavía registrada en CyberArk):
-    docs/specs/alert-delivery.md, req. 7.
+    docs/specs/done/alert-delivery.md, req. 7.
 
     No alcanza con el `last_logon` que devuelve CyberArk: es la hora del
     último inicio de sesión, no del último contacto, y una instancia que

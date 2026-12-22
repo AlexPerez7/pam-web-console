@@ -36,6 +36,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { cn } from "@/lib/utils";
 
 type SortVal = string | number | null | undefined;
@@ -65,6 +67,12 @@ export interface Column<T> {
    *  igual que cualquier otra) — para columnas secundarias que ensuciarían
    *  la grilla si estuvieran siempre visibles. */
   defaultHidden?: boolean;
+  /** lugar de la columna en la tarjeta del celular (docs/specs/done/vista-mobile.md):
+   *  `title` (uno), `subtitle` (uno), `meta` (hasta 3, "etiqueta: valor") o
+   *  `badge` (estados, arriba a la derecha). Si ninguna columna de la tabla
+   *  lo tiene, en el celular se mantiene la tabla con scroll horizontal. Las
+   *  columnas sin marca no van en la tarjeta (siguen en el detalle). */
+  mobile?: "title" | "subtitle" | "meta" | "badge";
 }
 
 export interface ServerMode {
@@ -135,6 +143,9 @@ function loadPersisted(key: string): Persisted {
 }
 
 const ROW_H = 41;
+/** alto estimado de una tarjeta; el real se mide al renderizar */
+const CARD_H = 96;
+const MAX_CARD_META = 3;
 
 /** Texto del encabezado de una columna, para etiquetas accesibles. */
 function columnLabel(c: { id: string; columnDef: { header?: unknown } }): string {
@@ -161,7 +172,12 @@ export function DataTable<T>({
   compactColumnsButton = false,
 }: Props<T>) {
   const [showColFilters, setShowColFilters] = useState(false);
-  const selectable = !!selectedIds && !!onSelectedIdsChange;
+  const [filtersSheetOpen, setFiltersSheetOpen] = useState(false);
+  const isMobile = useIsMobile();
+  // celular + al menos una columna marcada: tarjetas en vez de filas. La
+  // lógica de datos (orden, filtros, paginación) es la misma.
+  const cardMode = isMobile && columns.some((c) => c.mobile);
+  const selectable = !cardMode && !!selectedIds && !!onSelectedIdsChange;
   const storageKey = `pam:table:${tableId}`;
   const [persisted, setPersisted] = useState<Persisted>(() => {
     const loaded = loadPersisted(storageKey);
@@ -235,6 +251,16 @@ export function DataTable<T>({
     return m;
   }, [columns]);
 
+  const cardCols = useMemo(
+    () => ({
+      title: columns.find((c) => c.mobile === "title"),
+      subtitle: columns.find((c) => c.mobile === "subtitle"),
+      meta: columns.filter((c) => c.mobile === "meta").slice(0, MAX_CARD_META),
+      badges: columns.filter((c) => c.mobile === "badge"),
+    }),
+    [columns],
+  );
+
   const serverFilterableById = useMemo(() => {
     const m: Record<string, boolean> = {};
     for (const c of columns) m[c.key] = !!c.serverFilterable;
@@ -303,9 +329,13 @@ export function DataTable<T>({
   const virtualizer = useVirtualizer({
     count: modelRows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_H,
-    overscan: 12,
+    estimateSize: () => (cardMode ? CARD_H : ROW_H),
+    overscan: cardMode ? 6 : 12,
   });
+  // al pasar de tabla a tarjetas (o al revés) cambian los altos estimados
+  useEffect(() => {
+    virtualizer.measure();
+  }, [cardMode, virtualizer]);
   const vItems = virtualizer.getVirtualItems();
   const padTop = vItems.length ? vItems[0].start : 0;
   const padBottom = vItems.length
@@ -372,6 +402,39 @@ export function DataTable<T>({
     return table.getColumn(colId)?.getIsSorted() ?? false;
   }
 
+  // --- celular: orden y filtros en un panel (no hay encabezados que tocar) ---
+  const sortableCols = columns.filter((c) =>
+    server ? c.sortable !== false : !!table.getColumn(c.key)?.getCanSort(),
+  );
+  const filterableCols = columns.filter((c) =>
+    server ? !!c.serverFilterable : !!table.getColumn(c.key)?.getCanFilter(),
+  );
+  const currentSort: { key: string; asc: boolean } | null = server
+    ? server.sort
+    : persisted.sorting[0]
+      ? { key: persisted.sorting[0].id, asc: !persisted.sorting[0].desc }
+      : null;
+  function setSort(next: { key: string; asc: boolean } | null) {
+    if (server) server.onChange({ sort: next, offset: 0 });
+    else table.setSorting(next ? [{ id: next.key, desc: !next.asc }] : []);
+  }
+  function colFilterValue(key: string): string {
+    if (server) return serverColFilters[key] ?? "";
+    return (table.getColumn(key)?.getFilterValue() as string) ?? "";
+  }
+  function setColFilterValue(key: string, value: string) {
+    if (server) setServerColFilters((prev) => ({ ...prev, [key]: value }));
+    else table.getColumn(key)?.setFilterValue(value || undefined);
+  }
+  // chips de filtros por columna activos (plegables en escritorio, siempre
+  // en tarjetas: los filtros viven en el panel)
+  const activeColFilterChips: [string, string][] = server
+    ? activeServerColFilters
+    : columnFilters.map((f) => [f.id, String(f.value ?? "")] as [string, string]).filter(([, v]) => v);
+  const showChips =
+    (cardMode || (collapsibleColumnFilters && !!server)) && activeColFilterChips.length > 0;
+  const filtersPanelUseful = sortableCols.length > 0 || filterableCols.length > 0;
+
   const from = server ? server.offset + 1 : 1;
   const to = server ? server.offset + modelRows.length : modelRows.length;
 
@@ -379,7 +442,7 @@ export function DataTable<T>({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
         {server ? (
-          <div className="relative w-[420px] max-w-full">
+          <div className={cn("relative max-w-full", cardMode ? "w-full" : "w-[420px]")}>
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               placeholder={filterPlaceholder ?? "buscar"}
@@ -389,7 +452,7 @@ export function DataTable<T>({
             />
           </div>
         ) : filterOn ? (
-          <div className="relative w-[420px] max-w-full">
+          <div className={cn("relative max-w-full", cardMode ? "w-full" : "w-[420px]")}>
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               placeholder={filterPlaceholder ?? "filtrar"}
@@ -425,7 +488,24 @@ export function DataTable<T>({
               Limpiar filtros
             </Button>
           )}
-          {collapsibleColumnFilters && hasColFilters && (
+          {cardMode && filtersPanelUseful && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11"
+              onClick={() => setFiltersSheetOpen(true)}
+              aria-haspopup="dialog"
+            >
+              <Filter className="size-3.5" />
+              Orden y filtros
+              {activeColFilterChips.length > 0 && (
+                <span className="rounded-full bg-sky-500 px-1.5 text-[11px] font-semibold text-white">
+                  {activeColFilterChips.length}
+                </span>
+              )}
+            </Button>
+          )}
+          {!cardMode && collapsibleColumnFilters && hasColFilters && (
             <Button
               variant={showColFilters ? "secondary" : "outline"}
               size="sm"
@@ -441,6 +521,7 @@ export function DataTable<T>({
               )}
             </Button>
           )}
+          {!cardMode && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               {compactColumnsButton ? (
@@ -483,12 +564,13 @@ export function DataTable<T>({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
         </div>
       </div>
 
-      {collapsibleColumnFilters && server && activeServerColFilters.length > 0 && (
+      {showChips && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {activeServerColFilters.map(([k, v]) => (
+          {activeColFilterChips.map(([k, v]) => (
             <span
               key={k}
               className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 py-0.5 pl-2.5 pr-1 text-xs text-navy-900"
@@ -496,9 +578,9 @@ export function DataTable<T>({
               {headerLabelById[k] ?? k}: <b className="font-semibold">{v}</b>
               <button
                 type="button"
-                onClick={() => setServerColFilters((prev) => ({ ...prev, [k]: "" }))}
+                onClick={() => setColFilterValue(k, "")}
                 aria-label={`Quitar filtro ${headerLabelById[k] ?? k}`}
-                className="rounded-full p-0.5 hover:bg-sky-100"
+                className="rounded-full p-0.5 hover:bg-sky-100 max-md:p-2"
               >
                 <X className="size-3" />
               </button>
@@ -510,11 +592,86 @@ export function DataTable<T>({
       <div
         ref={scrollRef}
         className={cn(
-          "max-h-[70vh] overflow-auto rounded-lg border border-border transition-opacity",
+          "max-h-[70dvh] overflow-auto rounded-lg border border-border transition-opacity",
           server?.loading && "opacity-60",
         )}
         aria-busy={server?.loading || undefined}
       >
+        {cardMode ? (
+          modelRows.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Sin resultados.</p>
+          ) : (
+            <ul className="relative" style={{ height: virtualizer.getTotalSize() }}>
+              {vItems.map((vi) => {
+                const row = modelRows[vi.index];
+                const cells = row.getAllCells();
+                const cellOf = (key: string) => {
+                  const c = cells.find((x) => x.column.id === key);
+                  return c ? flexRender(c.column.columnDef.cell, c.getContext()) : null;
+                };
+                return (
+                  <li
+                    key={row.id}
+                    data-index={vi.index}
+                    ref={virtualizer.measureElement}
+                    className="absolute inset-x-0 top-0 border-b border-border/60 last:border-b-0"
+                    style={{ transform: `translateY(${vi.start}px)` }}
+                  >
+                    <div
+                      onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+                      // tarjeta tocable = también con teclado (Tab + Enter/Espacio)
+                      tabIndex={onRowClick ? 0 : undefined}
+                      onKeyDown={
+                        onRowClick
+                          ? (e) => {
+                              if (e.target !== e.currentTarget) return;
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onRowClick(row.original);
+                              }
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        "flex flex-col gap-1 px-3 py-2.5 text-sm",
+                        onRowClick &&
+                          "cursor-pointer active:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                      )}
+                    >
+                      <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1 break-words font-medium text-foreground">
+                          {cardCols.title ? cellOf(cardCols.title.key) : null}
+                        </div>
+                        {cardCols.badges.length > 0 && (
+                          <div className="flex max-w-[60%] flex-wrap justify-end gap-1">
+                            {cardCols.badges.map((c) => (
+                              <span key={c.key}>{cellOf(c.key)}</span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      {cardCols.subtitle && (
+                        <div className="truncate text-xs text-muted-foreground">
+                          {cellOf(cardCols.subtitle.key)}
+                        </div>
+                      )}
+                      {cardCols.meta.length > 0 && (
+                        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
+                          {cardCols.meta.map((c) => (
+                            <div key={c.key} className="contents">
+                              <dt className="text-muted-foreground">{c.header}</dt>
+                              <dd className="truncate">{cellOf(c.key)}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : (
         <table
           className="text-sm"
           style={{ minWidth: tableWidth, width: "100%", tableLayout: "fixed" }}
@@ -701,9 +858,77 @@ export function DataTable<T>({
             )}
           </tbody>
         </table>
+        )}
       </div>
 
       {server && server.total > 0 && <Pagination server={server} from={from} to={to} />}
+
+      {cardMode && (
+        <Sheet open={filtersSheetOpen} onOpenChange={setFiltersSheetOpen}>
+          <SheetContent>
+            <SheetTitle>Orden y filtros</SheetTitle>
+            {sortableCols.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${tableId}-sort`} className="text-sm font-medium">
+                  Ordenar por
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    id={`${tableId}-sort`}
+                    value={currentSort?.key ?? ""}
+                    onChange={(e) =>
+                      setSort(
+                        e.target.value
+                          ? { key: e.target.value, asc: currentSort?.asc ?? true }
+                          : null,
+                      )
+                    }
+                    className="h-11 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-foreground"
+                  >
+                    <option value="">Sin orden</option>
+                    {sortableCols.map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.header}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Sentido del orden"
+                    value={currentSort?.asc === false ? "desc" : "asc"}
+                    disabled={!currentSort}
+                    onChange={(e) =>
+                      currentSort && setSort({ key: currentSort.key, asc: e.target.value === "asc" })
+                    }
+                    className="h-11 rounded-md border border-input bg-card px-2 text-foreground disabled:opacity-50"
+                  >
+                    <option value="asc">Ascendente</option>
+                    <option value="desc">Descendente</option>
+                  </select>
+                </div>
+              </div>
+            )}
+            {filterableCols.length > 0 && (
+              <div className="flex flex-col gap-3">
+                <p className="text-sm font-medium">Filtrar por columna</p>
+                {filterableCols.map((c) => (
+                  <label key={c.key} className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    {c.header}
+                    <Input
+                      value={colFilterValue(c.key)}
+                      onChange={(e) => setColFilterValue(c.key, e.target.value)}
+                      placeholder="filtrar…"
+                      className="h-11 text-foreground"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+            <Button className="mt-auto h-11 shrink-0" onClick={() => setFiltersSheetOpen(false)}>
+              Ver resultados
+            </Button>
+          </SheetContent>
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -716,7 +941,7 @@ function Pagination({ server, from, to }: { server: ServerMode; from: number; to
   const page = Math.floor(server.offset / server.limit) + 1;
   const go = (p: number) => server.onChange({ offset: (p - 1) * server.limit });
   const btn =
-    "inline-flex size-8 items-center justify-center rounded-md border border-input bg-card hover:bg-muted disabled:opacity-40 disabled:hover:bg-card";
+    "inline-flex size-8 items-center justify-center rounded-md border max-md:size-11 border-input bg-card hover:bg-muted disabled:opacity-40 disabled:hover:bg-card";
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
       <span>
@@ -730,7 +955,7 @@ function Pagination({ server, from, to }: { server: ServerMode; from: number; to
             <select
               value={server.limit}
               onChange={(e) => server.onLimitChange!(Number(e.target.value))}
-              className="h-8 rounded-md border border-input bg-card px-2 text-sm text-foreground"
+              className="h-8 rounded-md border border-input bg-card px-2 text-sm text-foreground max-md:h-11"
             >
               {(server.pageSizes ?? [25, 50, 100]).map((n) => (
                 <option key={n} value={n}>

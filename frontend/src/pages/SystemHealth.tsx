@@ -157,7 +157,13 @@ export default function SystemHealth() {
             {q.data && ` Actualizado ${fmtDateTime(q.data.generated_at)}.`}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={doRefresh} disabled={q.isFetching}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={doRefresh}
+          disabled={q.isFetching}
+          className="max-md:h-11"
+        >
           <RefreshCw className={cn("size-3.5", q.isFetching && "animate-spin")} />
           Actualizar
         </Button>
@@ -269,7 +275,7 @@ function TenantCard({ row }: { row: SystemHealthRow }) {
           <h2 className="text-base font-bold text-navy-900">{row.tenant_name}</h2>
           <StatusPill status={status} label={TENANT_LABEL[status]} />
         </div>
-        <div className="flex items-center gap-6 text-sm">
+        <div className="flex items-center gap-6 text-sm max-md:w-full">
           <Metric label="Cuentas gestionadas" value={fmtNum(row.accounts_total)} />
           <Metric label="Sesiones activas" value={fmtNum(row.sessions_active)} />
         </div>
@@ -321,7 +327,7 @@ function TenantCard({ row }: { row: SystemHealthRow }) {
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="text-right">
+    <div className="md:text-right">
       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="text-lg font-bold leading-tight text-navy-900">{value}</p>
     </div>
@@ -396,7 +402,6 @@ function ComponentTile({
       type="button"
       onClick={onToggle}
       aria-expanded={expanded}
-      aria-label={`${name}: ${summary}. ${expanded ? "Ocultar" : "Ver"} instancias`}
       className={cn(
         cls,
         "transition-colors hover:border-sky-300",
@@ -415,7 +420,32 @@ function InstancesTable({ name, instances }: { name: string; instances: SystemHe
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {name} · {instances.length} {instances.length === 1 ? "instancia" : "instancias"}
       </p>
-      <div className="overflow-x-auto rounded-md border border-border">
+      {/* celular: una tarjeta por instancia en vez de la tabla de 640 px */}
+      <ul className="divide-y divide-border rounded-md border border-border md:hidden">
+        {sorted.map((i, idx) => {
+          const st = STATUS_STYLE[i.connected ? "ok" : "down"];
+          return (
+            <li key={idx} className="flex flex-col gap-1 px-3 py-2.5 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="tabular-nums font-medium">{dash(i.ip)}</span>
+                <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", st.ink)}>
+                  <st.Icon className="size-4" aria-hidden="true" />
+                  {i.connected ? "Conectado" : "Desconectado"}
+                </span>
+              </div>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
+                <dt className="text-muted-foreground">Versión</dt>
+                <dd className="tabular-nums">{dash(i.version)}</dd>
+                <dt className="text-muted-foreground">Usuario</dt>
+                <dd className="break-words">{dash(i.user)}</dd>
+                <dt className="text-muted-foreground">Última conexión</dt>
+                <dd className="tabular-nums">{fmtDateTime(i.last_logon)}</dd>
+              </dl>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="hidden overflow-x-auto rounded-md border border-border md:block">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
             <tr>

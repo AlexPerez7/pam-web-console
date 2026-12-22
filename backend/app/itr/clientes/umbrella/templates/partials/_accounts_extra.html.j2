@@ -1,0 +1,58 @@
+{# Tabla extra de Umbrella en la pestaña Accounts (ver "Layout personalizado por
+   cliente" en clientes/README.md). No pisa ninguna tabla existente: la
+   plantilla base la incluye con `ignore missing` al final de _tab_accounts.
+   Datos: `accounts_detail` (analysis.analyze_accounts_detail). El orden,
+   búsqueda y "Exportar a CSV" los da makeTableInteractive (_scripts). #}
+    <div class="grid">
+      <div class="section-label">Detalle de acceso</div>
+
+      <div class="card" style="grid-column: 1 / -1;">
+        <div class="table-toolbar">
+          <h2 style="border:none; margin:0; padding:0;">Cuentas: Safe, miembros y máquinas remotas</h2>
+          <div class="table-toolbar-actions">
+            <input type="text" id="accountsDetailSearch" class="table-search" placeholder="Buscar por cuenta, safe, miembro o máquina...">
+            <button id="accountsDetailExportBtn" class="btn-export">Exportar a CSV</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="accountsDetailTable" class="sortable">
+            <thead>
+              <tr>
+                <th data-type="text">DeviceType</th>
+                <th data-type="text">Plataforma</th>
+                <th data-type="text">Nombre cuenta</th>
+                <th data-type="text">Usuario de la cuenta</th>
+                <th data-type="text">SafeName</th>
+                <th data-type="text">Miembro del Safe</th>
+                <th data-type="text">MemberType</th>
+                <th data-type="text">Origen</th>
+                <th data-type="text">RemoteMachinePart</th>
+                <th data-type="text">AccessRestrictedToRemoteMachines</th>
+                <th data-type="text">Database</th>
+                <th data-type="date">Fecha de creación</th>
+                <th data-type="date">Último inicio de sesión</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in accounts_detail %}
+              <tr>
+                <td>{{ r.device_type }}</td>
+                <td>{{ r.platform }}</td>
+                <td>{{ r.account_name }}</td>
+                <td>{{ r.username }}</td>
+                <td>{{ r.safe }}</td>
+                <td>{{ r.member_name }}</td>
+                <td>{{ r.member_type }}</td>
+                <td>{{ r.origin }}</td>
+                <td>{{ r.remote_machine_part }}</td>
+                <td>{{ r.access_restricted }}</td>
+                <td>{{ r.database }}</td>
+                <td>{{ r.created }}</td>
+                <td>{{ r.last_logon }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>

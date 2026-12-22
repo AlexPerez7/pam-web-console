@@ -17,6 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dbutil import rowcount
 from app.models import ComplianceExemption
 
 
@@ -70,5 +71,5 @@ async def delete_exemption(session: AsyncSession, *, tenant_id: str, account_id:
             ComplianceExemption.account_id == account_id,
         )
     )
-    if result.rowcount == 0:
+    if rowcount(result) == 0:
         raise HTTPException(status_code=404, detail="No hay una excepción activa para esa cuenta.")

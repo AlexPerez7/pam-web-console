@@ -102,7 +102,7 @@ export default function CyberArkStatus() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-4">
         <div>
           <h1 className="text-[22px] font-bold text-navy-900">Estado de CyberArk</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -119,7 +119,13 @@ export default function CyberArkStatus() {
             ticket.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={doRefresh} disabled={q.isFetching}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={doRefresh}
+          disabled={q.isFetching}
+          className="self-start max-md:h-11"
+        >
           <RefreshCw className={q.isFetching ? "size-3.5 animate-spin" : "size-3.5"} />
           Actualizar
         </Button>
@@ -160,9 +166,9 @@ export default function CyberArkStatus() {
                   href={c.url ?? "https://status.cyberark.com"}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm hover:bg-muted/50"
+                  className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted/50"
                 >
-                  <span className="truncate text-navy-900">{c.name}</span>
+                  <span className="min-w-0 break-words text-navy-900 md:truncate">{c.name}</span>
                   <StateBadge state={c.state} />
                 </a>
               ))}

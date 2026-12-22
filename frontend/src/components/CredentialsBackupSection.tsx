@@ -16,9 +16,9 @@ const MIN_REASON = 8;
  *  necesario para recrear cuentas si hace falta borrarlas. Entrega un ZIP
  *  protegido con una contraseña generada al azar por export — pensado para
  *  mandarle el archivo al cliente y la clave por un canal separado. La
- *  clave viaja en un header de la respuesta y sólo se muestra acá, una vez;
+ *  clave viaja en un header de la respuesta y sólo se muestra aquí, una vez;
  *  PAM Web Console nunca la guarda. Sólo visible si el operador es `tenant_admin+` —
- *  mismo techo que "Ver contraseña", pero acá el radio de exposición es
+ *  mismo techo que "Ver contraseña", pero aquí el radio de exposición es
  *  todo el tenant de una vez. Puede tardar varios minutos (una llamada
  *  Retrieve por cuenta). Ver `docs/specs/account-credentials-backup.md`. */
 export function CredentialsBackupSection({ tenant }: { tenant: string }) {

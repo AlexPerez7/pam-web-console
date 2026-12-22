@@ -14,18 +14,20 @@ import type { KbArticle, KbArticlesResponse } from "@/lib/types";
 const columns: Column<KbArticle>[] = [
   {
     key: "category",
+    mobile: "subtitle",
     header: "Categoría",
     render: (a) => <Badge variant="neutral">{KB_CATEGORY_LABEL[a.category] ?? a.category}</Badge>,
     sortValue: (a) => a.category,
   },
-  { key: "title", header: "Título", render: (a) => dash(a.title) },
+  { key: "title", mobile: "title", header: "Título", render: (a) => dash(a.title) },
   {
     key: "error_pattern",
+    mobile: "meta",
     header: "Patrón",
     sortable: false,
     render: (a) => <code className="text-xs">{a.error_pattern}</code>,
   },
-  { key: "updated_by", header: "Actualizado por", render: (a) => dash(a.updated_by) },
+  { key: "updated_by", mobile: "meta", header: "Actualizado por", render: (a) => dash(a.updated_by) },
 ];
 
 /** Base de conocimiento de errores — espacio de nav propio ("Base de
@@ -62,7 +64,7 @@ export default function KnowledgeBase() {
       {q.isError && <p className="text-sm text-destructive">{(q.error as Error).message}</p>}
       {q.data && q.data.articles.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          Sin artículos todavía — se pueden cargar acá o directamente desde Troubleshooting, al
+          Sin artículos todavía — se pueden cargar aquí o directamente desde Troubleshooting, al
           resolver un error.
         </p>
       )}

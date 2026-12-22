@@ -92,7 +92,7 @@ async def env(session, monkeypatch):
     monkeypatch.setattr(backups_mod.subprocess, "run", _fake_age_run)
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(writeop, "tenant_client", fake_tc)

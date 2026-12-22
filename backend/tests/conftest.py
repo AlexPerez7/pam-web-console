@@ -33,6 +33,27 @@ def _fixed_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _tenant_secret_unica(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los tests no tienen secret store: `app.core.tenants` ve un tenant con UNA
+    sola credencial (sin bloque `write`), igual que un tenant sin migrar. Los
+    tests de credenciales separadas sobreescriben `get_secret` a su gusto."""
+    import app.core.tenants as tenants_mod
+
+    monkeypatch.setattr(
+        tenants_mod, "get_secret", lambda ref: {"client_id": "t", "client_secret": "t"}
+    )
+
+
+@pytest.fixture(autouse=True)
+def _reset_credential_ctx() -> None:
+    from app.core.context import credential_var
+
+    token = credential_var.set(None)
+    yield
+    credential_var.reset(token)
+
+
+@pytest.fixture(autouse=True)
 def _clear_cyberark_token_cache() -> None:
     """La caché de tokens de ISPSS es de módulo: que no se filtre entre tests."""
     from app.cyberark.auth import clear_token_cache

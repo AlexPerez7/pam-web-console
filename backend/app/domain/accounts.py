@@ -19,7 +19,7 @@ from app.core.writeop import Plan
 # verificado 2026-09-14. `secretManagement.automaticManagementEnabled`
 # también está en esa lista (`secretManagement.*`) — se maneja aparte más
 # abajo porque vive anidado, no a nivel raíz de la cuenta. `safeName` NO
-# está en esa lista (cambiar de safe NO se puede por acá; el PVWA clásico
+# está en esa lista (cambiar de safe NO se puede por aquí; el PVWA clásico
 # lo hace con AccountsMgt.asmx/Move, un endpoint interno sin Bearer token —
 # depende de la sesión de navegador del operador, no del service account).
 # Mover de safe SÍ existe en PAM Web Console, pero por un endpoint aparte
@@ -34,9 +34,9 @@ def _jp_escape(token: str) -> str:
     return token.replace("~", "~0").replace("/", "~1")
 
 
-def build_account_plan(current: dict, changes: dict) -> Plan:
-    patch: list[dict] = []
-    diff: list[dict] = []
+def build_account_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
+    patch: list[dict[str, Any]] = []
+    diff: list[dict[str, Any]] = []
     warnings: list[str] = []
 
     for f in EDITABLE_TOP_LEVEL:
@@ -161,13 +161,13 @@ def build_account_plan(current: dict, changes: dict) -> Plan:
 # se recalcula en `apply` con la misma `changes`, no viaja en el Plan.
 
 
-def build_account_bulk_plan(current: dict, changes: dict) -> Plan:
+def build_account_bulk_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = {account_id: account_dict, ...} (ya resueltos por el
     `fetch` del endpoint). Aplica los mismos `changes` de `account.update` a
     cada cuenta y arma un diff con una fila por campo que realmente cambia,
     prefijada con el nombre de la cuenta — las que ya tienen el valor
     pedido no aparecen."""
-    diff: list[dict] = []
+    diff: list[dict[str, Any]] = []
     warnings: list[str] = []
     affected = 0
 
@@ -208,11 +208,11 @@ _CPM_EFFECT = {
 }
 
 
-def plan_cpm(action: str) -> Callable[[dict, dict], Plan]:
+def plan_cpm(action: str) -> Callable[[dict[str, Any], dict[str, Any]], Plan]:
     """Devuelve un `build_plan` para una acción del CPM. No hay diff — la
     operación se describe con `Plan.effect` + warnings según el estado."""
 
-    def _build(current: dict, _changes: dict) -> Plan:
+    def _build(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
         sm = current.get("secretManagement") or {}
         warnings: list[str] = []
         if action in ("change", "reconcile") and sm.get("automaticManagementEnabled") is False:
@@ -243,7 +243,7 @@ _CPM_BULK_VERB = {
 }
 
 
-def plan_cpm_bulk(action: str) -> Callable[[dict, dict], Plan]:
+def plan_cpm_bulk(action: str) -> Callable[[dict[str, Any], dict[str, Any]], Plan]:
     """`build_plan` de una acción del CPM sobre VARIAS cuentas (tilde-múltiple
     de la grilla de Cuentas). `current` = {account_id: account_dict, ...}.
     Reusa `plan_cpm` cuenta por cuenta para los warnings (prefijados con el
@@ -251,7 +251,7 @@ def plan_cpm_bulk(action: str) -> Callable[[dict, dict], Plan]:
     circuit breaker de `run_write` limita el tamaño del lote."""
     single = plan_cpm(action)
 
-    def _build(current: dict, changes: dict) -> Plan:
+    def _build(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
         labels: list[str] = []
         warnings: list[str] = []
         for account_id, account in current.items():
@@ -279,11 +279,11 @@ def plan_cpm_bulk(action: str) -> Callable[[dict, dict], Plan]:
 # --- fijar un valor de contraseña específico (sin generar uno aleatorio) - #
 #
 # Distinto de `change`/`reconcile` (el CPM elige el valor según la política
-# de la plataforma): acá el OPERADOR escribe la contraseña. El valor nunca
+# de la plataforma): aquí el OPERADOR escribe la contraseña. El valor nunca
 # aparece en el diff/audit — sólo pasa por el body real hacia CyberArk.
 
 
-def plan_password_vault_only(_current: dict, _changes: dict) -> Plan:
+def plan_password_vault_only(_current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`POST /API/Accounts/{id}/Password/Update` — actualiza SOLO lo que
     CyberArk/PAM Web Console tienen guardado; nunca toca el target. Ver
     `docs/specs/account-password-manual.md`."""
@@ -297,7 +297,7 @@ def plan_password_vault_only(_current: dict, _changes: dict) -> Plan:
     return Plan(patch=[], diff=diff, warnings=warnings, object_count=1, effect=effect)
 
 
-def plan_password_set_next(_current: dict, _changes: dict) -> Plan:
+def plan_password_set_next(_current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`POST /API/Accounts/{id}/SetNextPassword` (`ChangeImmediately: false`)
     — guarda el valor para que el CPM lo use en su PRÓXIMO cambio
     automático; no toca nada ahora. Ver
@@ -317,7 +317,7 @@ LINK_INDEX = {"logon": 1, "reconcile": 3}
 _LINK_LABEL = {"logon": "logon", "reconcile": "reconciliación"}
 
 
-def account_link_body(changes: dict) -> dict[str, Any]:
+def account_link_body(changes: dict[str, Any]) -> dict[str, Any]:
     """Traduce el form al cuerpo de `POST /API/Accounts/{id}/LinkAccount`."""
     link_type = str(changes.get("link_type") or "logon")
     return {
@@ -340,9 +340,9 @@ def account_link_body(changes: dict) -> dict[str, Any]:
 # nombres comunes por tipo de sistema, sólo de referencia).
 
 
-def build_account_create_body(changes: dict) -> dict[str, Any]:
+def build_account_create_body(changes: dict[str, Any]) -> dict[str, Any]:
     """Traduce el form del wizard al cuerpo de `POST /API/Accounts`. El
-    secreto (si vino) viaja acá y en ningún otro lado — `plan_account_create`
+    secreto (si vino) viaja aquí y en ningún otro lado — `plan_account_create`
     nunca lo lee, para que no termine en el diff/audit."""
     body: dict[str, Any] = {
         "safeName": changes["safe_name"],
@@ -380,11 +380,11 @@ def build_account_create_body(changes: dict) -> dict[str, Any]:
     return body
 
 
-def plan_account_create(_current: dict, changes: dict) -> Plan:
+def plan_account_create(_current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`_current` = {"safe": ..., "platform_details": ...} — ya validados
     (existencia + propiedades requeridas) por el `fetch` del endpoint. No se
-    usan acá: el diff es siempre "de alta" (`from: None`)."""
-    diff: list[dict] = [
+    usan aquí: el diff es siempre "de alta" (`from: None`)."""
+    diff: list[dict[str, Any]] = [
         {"field": "safe", "from": None, "to": changes["safe_name"]},
         {"field": "plataforma", "from": None, "to": changes["platform_id"]},
         {"field": "usuario", "from": None, "to": changes["user_name"]},
@@ -413,7 +413,7 @@ def plan_account_create(_current: dict, changes: dict) -> Plan:
 
     warnings: list[str] = []
     if changes.get("secret"):
-        # nunca el valor real, ni acá ni en ningún log/audit.
+        # nunca el valor real, ni aquí ni en ningún log/audit.
         diff.append({"field": "contraseña", "from": None, "to": "(definida)"})
     else:
         warnings.append(
@@ -534,11 +534,11 @@ _DELETE_FIELDS = (
 )
 
 
-def build_account_delete_plan(current: dict, _changes: dict) -> Plan:
+def build_account_delete_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = el objeto de `client.get_account(account_id)`. Diff = la
     cuenta completa (campos visibles) `from -> None`. `confirm_phrase` =
     `current['name']` (el nombre real de la cuenta en CyberArk)."""
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {"field": label, "from": current.get(key), "to": None}
         for key, label in _DELETE_FIELDS
         if current.get(key)
@@ -553,7 +553,7 @@ def build_account_delete_plan(current: dict, _changes: dict) -> Plan:
     )
 
 
-def plan_account_link(current: dict, changes: dict) -> Plan:
+def plan_account_link(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     link_type = str(changes.get("link_type") or "logon")
     idx = LINK_INDEX.get(link_type, 1)
     safe = str(changes.get("linked_safe") or "").strip()
@@ -586,7 +586,9 @@ def plan_account_link(current: dict, changes: dict) -> Plan:
 # --- Fase 3: restaurar una cuenta desde un backup (account.restore) ----- #
 
 
-def account_restore_changes(backup_id: int, metadata: dict, secret: str) -> dict[str, Any]:
+def account_restore_changes(
+    backup_id: int, metadata: dict[str, Any], secret: str
+) -> dict[str, Any]:
     """Arma un `changes` compatible con `plan_account_create` /
     `build_account_create_body` (Fase 2) a partir del `metadata_json` de un
     `AccountBackup` + su contraseña ya descifrada — el restore reusa tal cual
@@ -625,10 +627,10 @@ def account_restore_changes(backup_id: int, metadata: dict, secret: str) -> dict
 # --- Fase 3: mover una cuenta de Safe (account.move, workaround) -------- #
 
 
-def build_account_move_plan(current: dict, changes: dict) -> Plan:
+def build_account_move_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = el objeto de `client.get_account(account_id)`. El
     endpoint (`app.api.writes.account_move`) ya validó en su `fetch` que el
-    safe destino existe y es distinto del actual — acá sólo se arma el
+    safe destino existe y es distinto del actual — aquí sólo se arma el
     diff/warnings. `confirm_phrase` = `current['name']`, mismo criterio que
     `build_account_delete_plan` (esto SÍ borra la cuenta original; el
     resultado neto es "moverla", pero el riesgo real es el de un delete).
@@ -680,7 +682,7 @@ def build_account_move_plan(current: dict, changes: dict) -> Plan:
 ACCOUNT_STATUS_FLAGS = ("failure", "manual", "cpm_disabled")
 
 
-def account_status_flags(acc: dict) -> set[str]:
+def account_status_flags(acc: dict[str, Any]) -> set[str]:
     """Marcas de estado de una cuenta, tal como las pinta la grilla de
     Cuentas: `failure` (el CPM falló en la última operación), `manual`
     (gestión automática deshabilitada por un usuario), `cpm_disabled` (la
@@ -718,7 +720,7 @@ def parse_search_terms(search: str | None) -> list[str]:
     return list(seen.values())
 
 
-def account_remote_machines(raw: dict) -> list[str]:
+def account_remote_machines(raw: dict[str, Any]) -> list[str]:
     """Las remote machines de una cuenta (`remoteMachinesAccess.remoteMachines`,
     que CyberArk guarda como un string separado por `;`)."""
     rma = raw.get("remoteMachinesAccess") or {}
@@ -726,7 +728,7 @@ def account_remote_machines(raw: dict) -> list[str]:
     return [m for m in _RM_SPLIT.split(str(value or "")) if m]
 
 
-def account_matches_remote_machines(raw: dict, terms: list[str], *, exact: bool) -> bool:
+def account_matches_remote_machines(raw: dict[str, Any], terms: list[str], *, exact: bool) -> bool:
     """¿Alguna remote machine de la cuenta coincide con algún término?
     `exact` compara la máquina completa (sin distinguir mayúsculas);
     si no, alcanza con que contenga el término."""
@@ -741,7 +743,7 @@ def account_matches_remote_machines(raw: dict, terms: list[str], *, exact: bool)
 
 
 def account_matches_terms(
-    raw: dict, terms: list[str], *, exact: bool, include_remote: bool = True
+    raw: dict[str, Any], terms: list[str], *, exact: bool, include_remote: bool = True
 ) -> bool:
     """Búsqueda sobre la copia local: nombre, usuario, address, id, safe,
     plataforma y remote machines. `exact` (modo lista, varios términos)

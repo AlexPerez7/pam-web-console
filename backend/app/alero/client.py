@@ -465,7 +465,7 @@ class AleroClient:
         """Mapa `username (parte local) -> epoch ms del login MÁS RECIENTE`,
         para TODOS los vendors de una vez -- a diferencia de
         `get_vendor_last_login` (un vendor puntual, corta en la primera
-        ventana con match), acá hay que recorrer TODO el rango de lookback
+        ventana con match), aquí hay que recorrer TODO el rango de lookback
         sin cortar: cualquier ventana puede tener el login más reciente de
         un vendor que las ventanas más nuevas no mencionan. Puerto directo
         de `Get-AleroVendorLastLogins` de `Alero-ApiClient.ps1`; lo usa el

@@ -21,7 +21,7 @@ import { toast } from "@/components/ui/toast";
  *  precarga el patrón cuando se abre desde "Agregar a la base de
  *  conocimiento" en Troubleshooting, con el `Reason` real del error —
  *  editar un artículo existente vive en `KnowledgeBaseArticle.tsx` (en
- *  línea, en la página del artículo), no acá. Ver
+ *  línea, en la página del artículo), no aquí. Ver
  *  docs/specs/done/knowledge-base.md. */
 export function KbArticleFormDialog({
   open,

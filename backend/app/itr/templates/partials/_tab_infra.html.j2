@@ -1,4 +1,7 @@
 {% if infra_servers_view %}
+    {% if infra_missing_hosts %}
+    <div class="infobox">Sin datos de infraestructura de: {{ infra_missing_hosts | join(", ") }} (servidores con componentes de CyberArk sin HealthCheck cargado).</div>
+    {% endif %}
     <div class="grid" style="grid-template-columns: 1fr;">
       <div class="card kpi-hero-row" style="padding: 0;">
         <div class="kpi-hero">
@@ -44,7 +47,7 @@
             {% for s in infra_servers_view %}
             <tr>
               <td>{{ s.hostname }}</td>
-              <td>{{ s.checked_at or "-" }}</td>
+              <td class="{{ s.checked_cls }}"{% if s.stale %} title="Relevamiento de hace más de {{ infra_stale_days }} días: puede no reflejar el estado actual."{% endif %}>{{ s.checked_at or "-" }}{% if s.checked_age_txt %} ({{ s.checked_age_txt }}){% endif %}</td>
               <td>{{ s.cpu_txt }}</td>
               <td>{{ s.ram_txt }}</td>
             </tr>
@@ -108,7 +111,7 @@
               {% for svc in infra_services_view %}
               <tr data-host="{{ svc.hostname }}">
                 <td>{{ svc.name }}</td>
-                <td class="{{ svc.status_cls }}">{{ svc.status_txt }}</td>
+                <td class="{{ svc.status_cls }}">{{ svc.status_txt | estado }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -131,7 +134,7 @@
                 <th data-type="text">Nombre del certificado</th>
                 <th data-type="date">Vence el</th>
                 <th data-type="num">Días restantes</th>
-                <th data-type="text">Próximo a vencer</th>
+                <th data-type="text" title="Vence en menos de {{ cert_warn_days }} días.">Próximo a vencer</th>
               </tr>
             </thead>
             <tbody>

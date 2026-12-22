@@ -73,7 +73,7 @@ async def env(session, monkeypatch):
     fake = FakeClient([_acc("1"), _acc("2", status="success")])
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(campaigns_mod, "tenant_client", fake_tc)

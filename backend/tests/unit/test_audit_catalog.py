@@ -15,7 +15,7 @@ _ACTION_LITERAL = re.compile(r'"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+){1,3})"')
 # audit log (FK de SQLAlchemy, nombres de logger, headers de CSV, un
 # nombre de archivo, un ejemplo en un docstring) — confirmadas a mano al
 # armar este test; si aparece una nueva hay que revisar si es ruido o una
-# action real antes de sumarla acá.
+# action real antes de sumarla aquí.
 _KNOWN_NOISE = frozenset(
     {
         "account.read",  # ejemplo en el docstring de app/models/audit.py

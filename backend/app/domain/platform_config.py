@@ -11,7 +11,7 @@ exportación trae los mismos datos:
   Components…);
 - el `.ini` es "Automatic Password Management" (política del CPM).
 
-Todo acá es puro (bytes -> dict), sin I/O. El parseo del XML es
+Todo aquí es puro (bytes -> dict), sin I/O. El parseo del XML es
 **genérico** a propósito: no se conoce un esquema oficial del paquete y
 CyberArk suma nodos según la versión, así que cada elemento se vuelve un
 nodo del árbol (atributos = filas, hijos = sub-nodos) y sólo se traducen
@@ -164,9 +164,9 @@ def parse_ini(text: str) -> list[Node]:
     """`.ini` de la política del CPM -> nodos del árbol, agrupados como el
     PVWA. Las secciones explícitas (`[ExtraInfo]`, etc.) cuelgan del
     "Plug-in del CPM" — son parámetros propios del plug-in."""
-    groups: dict[str, list[dict]] = {g[0]: [] for g in INI_GROUPS}
-    sections: list[tuple[str, list[dict]]] = []
-    current: list[dict] | None = None  # None = claves sueltas, antes de toda sección
+    groups: dict[str, list[dict[str, Any]]] = {g[0]: [] for g in INI_GROUPS}
+    sections: list[tuple[str, list[dict[str, Any]]]] = []
+    current: list[dict[str, Any]] | None = None  # None = claves sueltas, antes de toda sección
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -232,7 +232,7 @@ def _local(tag: str) -> str:
     return tag.split("}", 1)[-1]
 
 
-def _leaf_row(el: ET.Element) -> dict:
+def _leaf_row(el: ET.Element) -> dict[str, Any]:
     """Un elemento sin hijos dentro de una lista (ej. `<Property
     Name="Address"/>`) -> una fila: nombre = su atributo identificador,
     valor = el resto de atributos."""
@@ -251,7 +251,9 @@ def _leaf_row(el: ET.Element) -> dict:
 
 def _xml_node(el: ET.Element, path: str) -> Node:
     tag = _local(el.tag)
-    rows: list[dict] = [{"name": k, "value": v, "hint": None} for k, v in el.attrib.items()]
+    rows: list[dict[str, Any]] = [
+        {"name": k, "value": v, "hint": None} for k, v in el.attrib.items()
+    ]
     text = (el.text or "").strip()
     if text:
         rows.append({"name": "Valor", "value": text, "hint": None})
@@ -302,13 +304,14 @@ def parse_xml(data: bytes) -> list[Node]:
         "rows": node["rows"],
         "children": [],
     }
-    return ([general] if general["rows"] else []) + node["children"]
+    children: list[Node] = node["children"]
+    return ([general] if general["rows"] else []) + children
 
 
 # --- paquete ------------------------------------------------------------
 
 
-def parse_platform_package(package: bytes) -> dict:
+def parse_platform_package(package: bytes) -> dict[str, Any]:
     """`.zip` de "Export Platform" -> `{"files": [...], "tree": [...]}`.
 
     `tree` tiene dos raíces, en el mismo orden que el PVWA: "Interfaz y

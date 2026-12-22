@@ -1,4 +1,5 @@
 import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { roleAtLeast } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { PlatformField } from "@/components/PlatformField";
@@ -51,7 +52,7 @@ export function AccountEditDialog({
 }) {
   const qc = useQueryClient();
   const { operator } = useAuth();
-  const isPlatformAdmin = operator?.role === "platform_admin";
+  const isPlatformAdmin = roleAtLeast(operator?.role, "platform_admin");
   const [form, setForm] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<Obj | null>(null);
   const [actionType, setActionType] = useState<"update" | "move">("update");
@@ -99,7 +100,7 @@ export function AccountEditDialog({
   function preview() {
     // Mover de Safe es una operación completamente aparte (clona + borra) —
     // si el Safe cambió, el resto del form ya está deshabilitado en el
-    // render, así que acá se manda SOLO el cambio de Safe. Nunca se
+    // render, así que aquí se manda SOLO el cambio de Safe. Nunca se
     // combinan los dos endpoints en un mismo request.
     if (safeChanged) {
       setActionType("move");
@@ -174,8 +175,8 @@ export function AccountEditDialog({
               <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                 Cambiar el Safe es una operación aparte — crea una copia de la cuenta en el
                 Safe nuevo y borra la original, no una edición de metadata. Por eso el resto
-                del formulario queda deshabilitado: para editar esos otros campos, dejá el
-                Safe como estaba y hacelo en una pasada separada.
+                del formulario queda deshabilitado: para editar esos otros campos, deje el
+                Safe como estaba y hágalo en una pasada separada.
               </p>
             )}
             <div

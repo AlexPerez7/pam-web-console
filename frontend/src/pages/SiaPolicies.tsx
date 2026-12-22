@@ -18,9 +18,10 @@ import {
 // Mismas columnas que "User access policies" del portal, más identidades,
 // vencimiento y duración máxima (ocultables desde "Columnas").
 const cols: Column<SiaPolicyRow>[] = [
-  { key: "name", header: "Política", render: (r) => dash(r.name), sortValue: (r) => r.name },
+  { key: "name", mobile: "title", header: "Política", render: (r) => dash(r.name), sortValue: (r) => r.name },
   {
     key: "status",
+    mobile: "badge",
     header: "Estado",
     width: 130,
     render: (r) => {
@@ -31,6 +32,7 @@ const cols: Column<SiaPolicyRow>[] = [
   },
   {
     key: "kind",
+    mobile: "subtitle",
     header: "Categoría",
     width: 120,
     render: (r) => KIND_LABEL[r.kind],
@@ -38,6 +40,7 @@ const cols: Column<SiaPolicyRow>[] = [
   },
   {
     key: "locations",
+    mobile: "meta",
     header: "Ubicación",
     width: 120,
     render: (r) => dash(r.locations.map(locationLabel).join(", ")),
@@ -45,6 +48,7 @@ const cols: Column<SiaPolicyRow>[] = [
   },
   {
     key: "principals",
+    mobile: "meta",
     header: "Identidades",
     width: 110,
     align: "right",
@@ -61,6 +65,7 @@ const cols: Column<SiaPolicyRow>[] = [
   },
   {
     key: "validTo",
+    mobile: "meta",
     header: "Vence",
     width: 110,
     render: (r) => (r.validTo ? fmtDate(r.validTo) : "Nunca"),

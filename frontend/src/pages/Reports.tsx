@@ -10,13 +10,15 @@ import {
   PanelLeftOpen,
   Play,
   Search,
+  SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CredentialsBackupSection } from "@/components/CredentialsBackupSection";
 import { DataTable, type Column } from "@/components/DataTable";
-import { ItrReportSection } from "@/components/ItrReportSection";
 import { MultiSelectField } from "@/components/MultiSelectField";
+import { roleAtLeast } from "@/lib/roles";
 import { UserSearchField } from "@/components/UserSearchField";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +64,8 @@ function sortValue(kind: ReportColumn["kind"], v: unknown): string | number | nu
 
 // Orden fijo de categorías del catálogo (no alfabético -- de más frecuente a
 // más nicho). "Otros" es el fallback de un reporte sin categoría asignada.
+const ALL_CATEGORIES = "__all";
+
 const CATEGORY_ORDER = ["Cuentas", "Safes", "Identity y Licencias", "Infraestructura", "Otros"];
 
 function groupByCategory(reports: ReportInfo[]): [string, ReportInfo[]][] {
@@ -120,6 +124,7 @@ export default function Reports() {
     return init;
   });
   const [catalogFilter, setCatalogFilter] = useState("");
+  const [category, setCategory] = useState(ALL_CATEGORIES);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [exporting, setExporting] = useState<"csv" | "xlsx" | null>(null);
 
@@ -138,15 +143,21 @@ export default function Reports() {
 
   const report = catalog.data?.find((r) => r.name === reportName);
   const tenantName = tenants.data?.find((t) => t.id === tenant)?.name ?? tenant;
+  // encolar un reporte pesado exige `operator+` en el tenant (gasta su cuota compartida)
+  const canRunHeavy = roleAtLeast(tenants.data?.find((t) => t.id === tenant)?.my_role, "operator");
+  const heavyBlocked = !!report?.heavy && !canRunHeavy;
 
   const visibleReports = useMemo(() => {
     const q = catalogFilter.trim().toLowerCase();
-    const all = catalog.data ?? [];
+    const all = (catalog.data ?? []).filter(
+      (r) => category === ALL_CATEGORIES || (r.category || "Otros") === category,
+    );
     if (!q) return all;
     return all.filter(
       (r) => r.label.toLowerCase().includes(q) || r.description.toLowerCase().includes(q),
     );
-  }, [catalog.data, catalogFilter]);
+  }, [catalog.data, catalogFilter, category]);
+  const categoryTabs = useMemo(() => groupByCategory(catalog.data ?? []), [catalog.data]);
 
   const activeReport = searchParams.get("report");
   const activeTenant = searchParams.get("tenant");
@@ -178,6 +189,7 @@ export default function Reports() {
   // Reportes "heavy" no corren síncrono en el request -- se encolan como job
   // ARQ y se pollea hasta que termina. No usan el flujo de arriba
   // (searchParams -> GET).
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   // tenant + parámetros con que se encoló el último job, para rotular su
   // resultado aunque después se edite el formulario
@@ -220,8 +232,10 @@ export default function Reports() {
 
   const columns: Column<Row>[] = useMemo(
     () =>
-      (displayResult?.columns ?? []).map((c) => ({
+      (displayResult?.columns ?? []).map((c, i) => ({
         key: c.key,
+        // celular: las 5 primeras columnas van en la tarjeta (título, subtítulo, 3 metas)
+        mobile: (["title", "subtitle", "meta", "meta", "meta"] as const)[i],
         header: c.label,
         render: (r) => cell(c.kind, r[c.key]),
         sortValue: (r) => sortValue(c.kind, r[c.key]),
@@ -291,7 +305,11 @@ export default function Reports() {
     ...(tenant ? [] : ["tenant"]),
     ...(report?.params ?? []).filter((p) => p.required && !values[p.key]).map((p) => p.label),
   ];
-  const disableExecute = !report || missing.length > 0 || running;
+  const disableExecute = !report || missing.length > 0 || running || heavyBlocked;
+
+  const basicParams = (report?.params ?? []).filter((p) => !p.advanced);
+  const advancedParams = (report?.params ?? []).filter((p) => p.advanced);
+  const activeFilters = advancedParams.filter((p) => !!values[p.key]).length;
 
   const setValue = (key: string, v: string) => setValues((s) => ({ ...s, [key]: v }));
 
@@ -330,6 +348,21 @@ export default function Reports() {
         </TabsList>
 
         <TabsContent value="reports">
+          {categoryTabs.length > 1 && (
+            <Tabs value={category} onValueChange={setCategory} className="mb-4 overflow-x-auto">
+              <TabsList aria-label="Categorías de reportes">
+                <TabsTrigger value={ALL_CATEGORIES}>Todos</TabsTrigger>
+                {categoryTabs.map(([cat, list]) => (
+                  <TabsTrigger key={cat} value={cat}>
+                    {cat}
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                      {list.length}
+                    </span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          )}
           <div
             className={cn(
               "grid grid-cols-1 items-start gap-4",
@@ -337,7 +370,7 @@ export default function Reports() {
             )}
           >
             {!collapsed && (
-              <aside className="flex flex-col rounded-lg border border-border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100vh-7rem)]">
+              <aside className="flex flex-col rounded-lg border border-border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100dvh-7rem)]">
                 <div className="flex items-center gap-2 border-b border-border p-3">
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -375,9 +408,11 @@ export default function Reports() {
                   )}
                   {groupByCategory(visibleReports).map(([cat, reports]) => (
                     <div key={cat} className="flex flex-col gap-1">
-                      <h3 className="px-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        {cat}
-                      </h3>
+                      {category === ALL_CATEGORIES && (
+                        <h3 className="px-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          {cat}
+                        </h3>
+                      )}
                       {reports.map((r) => {
                         const active = reportName === r.name;
                         return (
@@ -456,9 +491,9 @@ export default function Reports() {
                     )}
                   </div>
 
-                  {report.params.length > 0 && (
+                  {basicParams.length > 0 && (
                     <div className="grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
-                      {report.params.map((p) => (
+                      {basicParams.map((p) => (
                         <ParamField
                           key={p.key}
                           param={p}
@@ -467,6 +502,37 @@ export default function Reports() {
                           onChange={(v) => setValue(p.key, v)}
                         />
                       ))}
+                    </div>
+                  )}
+
+                  {advancedParams.length > 0 && filtersOpen && (
+                    <div
+                      id="report-filters"
+                      className="grid grid-cols-1 gap-x-4 gap-y-3 border-t border-border bg-muted/10 p-4 sm:grid-cols-2 xl:grid-cols-3"
+                    >
+                      {advancedParams.map((p) => (
+                        <ParamField
+                          key={p.key}
+                          param={p}
+                          tenant={tenant}
+                          value={values[p.key] ?? ""}
+                          onChange={(v) => setValue(p.key, v)}
+                        />
+                      ))}
+                      {activeFilters > 0 && (
+                        <div className="flex items-end">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              for (const p of advancedParams) setValue(p.key, "");
+                            }}
+                          >
+                            <X className="size-4" />
+                            Limpiar filtros
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -479,10 +545,24 @@ export default function Reports() {
                       )}
                       Ejecutar
                     </Button>
+                    {advancedParams.length > 0 && (
+                      <Button
+                        variant="outline"
+                        onClick={() => setFiltersOpen((o) => !o)}
+                        aria-expanded={filtersOpen}
+                        aria-controls="report-filters"
+                      >
+                        <SlidersHorizontal className="size-4" />
+                        Filtros
+                        {activeFilters > 0 && <Badge variant="info">{activeFilters}</Badge>}
+                      </Button>
+                    )}
                     <span className="text-xs text-muted-foreground">
                       {missing.length > 0
                         ? `Falta: ${missing.join(", ")}.`
-                        : `Sobre ${tenantName}.${report.heavy ? " Puede tardar varios minutos." : ""}`}
+                        : heavyBlocked
+                          ? "Generar este reporte requiere el rol operator o superior en este tenant."
+                          : `Sobre ${tenantName}.${report.heavy ? " Puede tardar varios minutos." : ""}`}
                     </span>
                   </div>
                 </div>
@@ -596,14 +676,13 @@ export default function Reports() {
           <div className="rounded-lg border border-border bg-card p-4">
             <h2 className="text-lg font-semibold text-navy-900">Exportaciones y Backups</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Operaciones puntuales sobre todo el tenant a la vez: el reporte ITR mensual y el
-              backup cifrado de credenciales. A diferencia de los reportes analíticos, aquí se
+              Operaciones puntuales sobre todo el tenant a la vez: el backup cifrado de credenciales.
+              A diferencia de los reportes analíticos, aquí se
               procesa el inventario completo en una sola corrida.
             </p>
           </div>
           {tenant ? (
             <div className="flex flex-col gap-4">
-              <ItrReportSection tenant={tenant} />
               <CredentialsBackupSection tenant={tenant} />
             </div>
           ) : (
@@ -709,6 +788,8 @@ function ParamField({
         className="w-full"
       />
     );
+  } else if (p.type === "date") {
+    control = <DateField value={value} onChange={onChange} ariaLabel={p.label} />;
   } else if (p.type === "select" && p.options) {
     control = (
       <Select value={value} onValueChange={onChange}>
@@ -747,5 +828,49 @@ function ParamField({
       </span>
       {control}
     </label>
+  );
+}
+
+/** Fecha elegida con el calendario del navegador (no se escribe a mano).
+ *  Viaja como AAAA-MM-DD. */
+function DateField({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <div className="relative mt-1">
+      <Input
+        type="date"
+        className="h-9 w-full cursor-pointer pr-14"
+        value={value}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") e.preventDefault();
+        }}
+        onClick={(e) => {
+          try {
+            e.currentTarget.showPicker();
+          } catch {
+            // navegador sin showPicker: queda el ícono nativo del calendario
+          }
+        }}
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label={`Quitar ${ariaLabel}`}
+          className="absolute right-8 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-navy-900"
+          onClick={() => onChange("")}
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </div>
   );
 }

@@ -28,10 +28,11 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 const cols: Column<SiaSessionRow>[] = [
-  { key: "user", header: "Usuario", render: (r) => dash(r.user), sortValue: (r) => r.user },
-  { key: "target", header: "Target", render: (r) => dash(r.target), sortValue: (r) => r.target },
+  { key: "user", mobile: "title", header: "Usuario", render: (r) => dash(r.user), sortValue: (r) => r.user },
+  { key: "target", mobile: "subtitle", header: "Target", render: (r) => dash(r.target), sortValue: (r) => r.target },
   {
     key: "protocol",
+    mobile: "meta",
     header: "Protocolo",
     width: 100,
     render: (r) => dash(r.protocol),
@@ -46,6 +47,7 @@ const cols: Column<SiaSessionRow>[] = [
   },
   {
     key: "startTime",
+    mobile: "meta",
     header: "Inicio",
     width: 150,
     render: (r) => fmtDateTime(r.startTime),
@@ -53,6 +55,7 @@ const cols: Column<SiaSessionRow>[] = [
   },
   {
     key: "duration",
+    mobile: "meta",
     header: "Duración",
     width: 110,
     align: "right",
@@ -61,6 +64,7 @@ const cols: Column<SiaSessionRow>[] = [
   },
   {
     key: "status",
+    mobile: "badge",
     header: "Estado",
     width: 110,
     render: (r) => <StatusBadge status={r.status} />,
@@ -160,8 +164,13 @@ function SessionsView({ tenant }: { tenant: string }) {
     <>
       <Tabs value={status} onValueChange={(v) => setStatus(v as Status)} className="mb-3">
         <TabsList>
-          <TabsTrigger value="active">Activas</TabsTrigger>
-          <TabsTrigger value="recent">Últimas 24 h</TabsTrigger>
+          {/* sin TabsContent: aria-controls apuntaría a un id inexistente */}
+          <TabsTrigger value="active" aria-controls={undefined}>
+            Activas
+          </TabsTrigger>
+          <TabsTrigger value="recent" aria-controls={undefined}>
+            Últimas 24 h
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       {!q.data ? (

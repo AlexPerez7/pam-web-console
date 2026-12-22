@@ -85,12 +85,16 @@ reorganiza dónde vive cada dato.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import shutil
 import tempfile
+import time
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
@@ -103,12 +107,16 @@ from app.config import get_settings
 from app.core import audit, cache, compliance_exemptions
 from app.core.deps import require_tenant_access
 from app.core.tenants import tenant_client
+from app.core.validation import DbId
 from app.cyberark import CyberArkClient, CyberArkError, Forbidden, NotFound
 from app.db import get_session
+from app.domain.alerts import SYSTEM_SAFES
 from app.itr import analysis as itr_analysis
 from app.itr import infra_data as itr_infra_data
-from app.itr import report_builder
-from app.models import Deployment, ItrInfraFile, Operator, OperatorRole
+from app.itr import report_builder, runs
+from app.models import Deployment, ItrInfraFile, Operator, OperatorRole, Tenant
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/tenants/{tenant_id}", tags=["itr"])
 
@@ -173,11 +181,11 @@ def _ok(v):
     return None if isinstance(v, BaseException) else v
 
 
-async def _empty_list() -> list:
+async def _empty_list() -> list[Any]:
     return []
 
 
-def _data_warnings(raw: dict, cache_hit: bool) -> list[str]:
+def _data_warnings(raw: dict[str, Any], cache_hit: bool) -> list[str]:
     """Avisos que se muestran arriba del reporte: sin esto, una fuente caída
     se ve como un cero real ("0 Safes") y un `PolicyFailures` caído infla el
     % de Compliance sin que nadie lo note."""
@@ -221,7 +229,30 @@ def _data_warnings(raw: dict, cache_hit: bool) -> list[str]:
     return warnings
 
 
-def _with_account_counts(safes: list[dict], by_safe: Counter) -> list[dict]:
+# Safes que el instalador del CPM crea con el nombre de SU usuario de
+# componente (ej. "RBPAIBDDLP01_Accounts" guarda PluginManagerUser).
+_CPM_SAFE_SUFFIXES = ("_Accounts", "_ADInternal", "_Info", "_Pending", "_workspace")
+
+
+def _itr_system_safes(component_lists: list[Any]) -> set[str]:
+    """Nombres (en minúscula) de los Safes internos de CyberArk para el
+    reporte ITR: los fijos de `SYSTEM_SAFES` más los `<usuario CPM>_*`."""
+    names = set(SYSTEM_SAFES)
+    cpm_instances = component_lists[_COMPONENT_IDS.index("CPM")] or []
+    for inst in cpm_instances:
+        user = str(inst.get("ComponentUserName") or "").strip()
+        if user:
+            names.update(f"{user}{suffix}".lower() for suffix in _CPM_SAFE_SUFFIXES)
+    return names
+
+
+def _in_system_safe(safe_name: object, system_safes: set[str]) -> bool:
+    return str(safe_name or "").lower() in system_safes
+
+
+def _with_account_counts(
+    safes: list[dict[str, Any]], by_safe: Counter[Any]
+) -> list[dict[str, Any]]:
     """`client.list_safes()` trae `includeAccounts=false` (Dashboard no lo
     necesita) — `itr_analysis.analyze_safes` sí cuenta cuentas por Safe,
     pero reusando el `by_safe` que YA calculó `itr_analysis.
@@ -231,8 +262,8 @@ def _with_account_counts(safes: list[dict], by_safe: Counter) -> list[dict]:
 
 
 async def _all_account_activities(
-    client: CyberArkClient, accounts: list[dict]
-) -> dict[str, list | None]:
+    client: CyberArkClient, accounts: list[dict[str, Any]]
+) -> dict[str, list[Any] | None]:
     """`client.account_activities(id)` para TODAS las cuentas, EN PARALELO
     (mismo semáforo de concurrencia que cualquier otra llamada del
     cliente) — mismo criterio que `get_all_account_activities`/
@@ -241,7 +272,7 @@ async def _all_account_activities(
     lenta del reporte con Sesiones activado (1 request por cuenta — en
     Globex, ~1900)."""
 
-    async def _one(acc_id: str) -> tuple[str, list | None]:
+    async def _one(acc_id: str) -> tuple[str, list[Any] | None]:
         try:
             return acc_id, await client.account_activities(acc_id)
         except CyberArkError:
@@ -250,6 +281,90 @@ async def _all_account_activities(
     ids = [a["id"] for a in accounts if a.get("id")]
     pairs = await asyncio.gather(*(_one(acc_id) for acc_id in ids))
     return dict(pairs)
+
+
+async def fetch_raw(client: CyberArkClient, *, include_sessions: bool) -> dict[str, Any]:
+    """Trae de CyberArk los datos CRUDOS del reporte (antes de `analyze_*`).
+    Sólo Accounts/Platforms son imprescindibles: si fallan, la excepción
+    (`CyberArkError`) sube a quien llama. Lo usan el endpoint manual y el job
+    mensual (`app/jobs/itr_monthly.py`)."""
+    accounts, platforms = await asyncio.gather(client.list_accounts(), client.list_platforms())
+    # Connector Management / SIA sin URL configurada no es una falla
+    # (el tenant no los usa): se piden sólo si están configurados,
+    # para no ensuciar el banner de "datos incompletos".
+    results = await asyncio.gather(
+        client.list_safes(),
+        client.list_users(),
+        client.get_license_report(),
+        client.list_connectors() if client.connector_management_url else _empty_list(),
+        client.list_sia_connectors() if client.sia_connector_url else _empty_list(),
+        client.get_identity_users_full(),
+        *(client.saved_filter_accounts(f) for f in _COMPLIANCE_FILTERS),
+        *(client.component_details(c) for c in _COMPONENT_IDS),
+        return_exceptions=True,
+    )
+    source_names = [
+        "safes",
+        "users",
+        "licenses",
+        "connectors",
+        "sia_connectors",
+        "identity_users",
+        *(f"filter:{f}" for f in _COMPLIANCE_FILTERS),
+        *(f"component:{c}" for c in _COMPONENT_IDS),
+    ]
+    source_errors = {
+        name: f"{type(r).__name__}: {r}"
+        for name, r in zip(source_names, results, strict=True)
+        if isinstance(r, BaseException)
+    }
+    safes = _ok(results[0]) or []
+    users_raw = _ok(results[1]) or []
+    license_report = _ok(results[2]) or {}
+    connectors_raw = _ok(results[3]) or []
+    sia_connectors_raw = _ok(results[4]) or []
+    identity_users_raw = _ok(results[5]) or []
+    n_filters = len(_COMPLIANCE_FILTERS)
+    filter_lists = [_ok(r) for r in results[6 : 6 + n_filters]]
+    component_lists = [_ok(r) for r in results[6 + n_filters :]]
+
+    # Miembros de cada Safe visible, EN PARALELO — la parte más
+    # lenta en tenants con muchas Safes (1 request por Safe). Una
+    # Safe puntual sin "View Safe Members" se salta, no aborta el
+    # resto (mismo criterio que `get_all_safe_members` de ITR).
+    safe_ids = [s["safeName"] for s in safes if s.get("safeName")]
+    member_lists = await asyncio.gather(
+        *(client.safe_members(sid) for sid in safe_ids), return_exceptions=True
+    )
+    safe_members_raw = [m for lst in member_lists if isinstance(lst, list) for m in lst]
+    safe_members_failed = sum(1 for lst in member_lists if isinstance(lst, BaseException))
+
+    sia_ids = [c.get("id") for c in sia_connectors_raw if c.get("id")]
+    sia_details = await client.get_all_sia_connector_details(sia_ids) if sia_ids else {}
+
+    # Sesiones es opt-in (ver docstring del módulo) — 1 request POR
+    # CUENTA, la parte más lenta del reporte por lejos si se pide.
+    activities_by_id = await _all_account_activities(client, accounts) if include_sessions else {}
+
+    raw = {
+        "accounts": accounts,
+        "platforms": platforms,
+        "safes": safes,
+        "users_raw": users_raw,
+        "license_report": license_report,
+        "connectors_raw": connectors_raw,
+        "sia_connectors_raw": sia_connectors_raw,
+        "identity_users_raw": identity_users_raw,
+        "filter_lists": filter_lists,
+        "component_lists": component_lists,
+        "safe_members_raw": safe_members_raw,
+        "sia_details": sia_details,
+        "activities_by_id": activities_by_id,
+        "source_errors": source_errors,
+        "safe_members_failed": safe_members_failed,
+        "fetched_at": datetime.now(UTC).strftime("%d-%m-%Y %H:%M"),
+    }
+    return raw
 
 
 @router.post("/reports/itr/export")
@@ -280,6 +395,7 @@ async def itr_report_export(
     Cualquier otra fuente (Safes, Components, Licencias, Connector
     Management, SIA Connectors, Identity) degrada a "sin datos" sin
     abortar el resto."""
+    started = time.monotonic()
     reason = (body.reason or "").strip()
 
     unknown_tabs = set(body.excluded_tabs) - _KNOWN_TAB_IDS
@@ -295,15 +411,13 @@ async def itr_report_export(
     # separada por include_sessions para no mostrar Sesiones vacías desde
     # un hit que se guardó sin pedirlas.
     cache_key = f"pam:itr-raw:{tenant_id}:sessions={int(body.include_sessions)}"
-    raw: dict | None = await cache.get_json(cache_key) if body.use_cache else None
+    raw: dict[str, Any] | None = await cache.get_json(cache_key) if body.use_cache else None
     cache_hit = raw is not None
 
     async with tenant_client(tenant_id, session) as (tenant, client):
         if raw is None:
             try:
-                accounts, platforms = await asyncio.gather(
-                    client.list_accounts(), client.list_platforms()
-                )
+                raw = await fetch_raw(client, include_sessions=body.include_sessions)
             except (NotFound, Forbidden) as e:
                 await _audit(
                     session,
@@ -328,84 +442,6 @@ async def itr_report_export(
                     reason,
                 )
                 raise HTTPException(status_code=502, detail=str(e))
-
-            # Connector Management / SIA sin URL configurada no es una falla
-            # (el tenant no los usa): se piden sólo si están configurados,
-            # para no ensuciar el banner de "datos incompletos".
-            results = await asyncio.gather(
-                client.list_safes(),
-                client.list_users(),
-                client.get_license_report(),
-                client.list_connectors() if client.connector_management_url else _empty_list(),
-                client.list_sia_connectors() if client.sia_connector_url else _empty_list(),
-                client.get_identity_users_full(),
-                *(client.saved_filter_accounts(f) for f in _COMPLIANCE_FILTERS),
-                *(client.component_details(c) for c in _COMPONENT_IDS),
-                return_exceptions=True,
-            )
-            source_names = [
-                "safes",
-                "users",
-                "licenses",
-                "connectors",
-                "sia_connectors",
-                "identity_users",
-                *(f"filter:{f}" for f in _COMPLIANCE_FILTERS),
-                *(f"component:{c}" for c in _COMPONENT_IDS),
-            ]
-            source_errors = {
-                name: f"{type(r).__name__}: {r}"
-                for name, r in zip(source_names, results, strict=True)
-                if isinstance(r, BaseException)
-            }
-            safes = _ok(results[0]) or []
-            users_raw = _ok(results[1]) or []
-            license_report = _ok(results[2]) or {}
-            connectors_raw = _ok(results[3]) or []
-            sia_connectors_raw = _ok(results[4]) or []
-            identity_users_raw = _ok(results[5]) or []
-            n_filters = len(_COMPLIANCE_FILTERS)
-            filter_lists = [_ok(r) for r in results[6 : 6 + n_filters]]
-            component_lists = [_ok(r) for r in results[6 + n_filters :]]
-
-            # Miembros de cada Safe visible, EN PARALELO — la parte más
-            # lenta en tenants con muchas Safes (1 request por Safe). Una
-            # Safe puntual sin "View Safe Members" se salta, no aborta el
-            # resto (mismo criterio que `get_all_safe_members` de ITR).
-            safe_ids = [s["safeName"] for s in safes if s.get("safeName")]
-            member_lists = await asyncio.gather(
-                *(client.safe_members(sid) for sid in safe_ids), return_exceptions=True
-            )
-            safe_members_raw = [m for lst in member_lists if isinstance(lst, list) for m in lst]
-            safe_members_failed = sum(1 for lst in member_lists if isinstance(lst, BaseException))
-
-            sia_ids = [c.get("id") for c in sia_connectors_raw if c.get("id")]
-            sia_details = await client.get_all_sia_connector_details(sia_ids) if sia_ids else {}
-
-            # Sesiones es opt-in (ver docstring del módulo) — 1 request POR
-            # CUENTA, la parte más lenta del reporte por lejos si se pide.
-            activities_by_id = (
-                await _all_account_activities(client, accounts) if body.include_sessions else {}
-            )
-
-            raw = {
-                "accounts": accounts,
-                "platforms": platforms,
-                "safes": safes,
-                "users_raw": users_raw,
-                "license_report": license_report,
-                "connectors_raw": connectors_raw,
-                "sia_connectors_raw": sia_connectors_raw,
-                "identity_users_raw": identity_users_raw,
-                "filter_lists": filter_lists,
-                "component_lists": component_lists,
-                "safe_members_raw": safe_members_raw,
-                "sia_details": sia_details,
-                "activities_by_id": activities_by_id,
-                "source_errors": source_errors,
-                "safe_members_failed": safe_members_failed,
-                "fetched_at": datetime.now(UTC).strftime("%d-%m-%Y %H:%M"),
-            }
             if body.use_cache:
                 await cache.set_json(cache_key, raw, get_settings().itr_cache_ttl)
 
@@ -450,6 +486,25 @@ async def itr_report_export(
             status_code=500, detail="no se pudo generar el reporte ITR (ver el audit log)"
         ) from e
 
+    # El informe manual también queda en el historial (pestaña Guardados,
+    # marcado "Manual") para poder volver a bajarlo. Si no se puede guardar,
+    # la descarga igual sale: el guardado es una comodidad.
+    saved_run_id: str | None = None
+    try:
+        saved_run_id = await runs.save_manual_run(
+            session,
+            tenant_id=tenant_id,
+            period=datetime.now(ZoneInfo(get_settings().alerts_timezone)).strftime("%Y-%m"),
+            html=html,
+            requested_by=op.username,
+            duration_s=time.monotonic() - started,
+        )
+        await session.flush()
+    except Exception:
+        logger.exception("itr: no se pudo guardar el informe manual de %s", tenant_id)
+        await session.rollback()
+        saved_run_id = None
+
     await _audit(
         session,
         op,
@@ -458,6 +513,7 @@ async def itr_report_export(
         "ok",
         {
             **stats,
+            "saved_run_id": saved_run_id,
             "source_errors": raw.get("source_errors") or {},
             "include_sessions": body.include_sessions,
             "excluded_tabs": sorted(excluded_tabs),
@@ -479,7 +535,7 @@ async def itr_report_export(
 async def _build_report(
     session: AsyncSession,
     tenant_id: str,
-    raw: dict,
+    raw: dict[str, Any],
     *,
     stale_days: int,
     client_name: str,
@@ -489,9 +545,12 @@ async def _build_report(
     is_privilege_cloud: bool,
     excluded_tabs: set[str],
     data_warnings: list[str],
-) -> tuple[str, dict]:
+) -> tuple[str, dict[str, Any]]:
     """Análisis + render del reporte a partir de los datos crudos (recién
     pedidos o de caché). Devuelve el HTML y los conteos para el audit."""
+    # fecha de expiración de la licencia (leída del Vault o cargada a mano en
+    # /tenants): no sale de la API de CyberArk, así que viene del propio tenant
+    tenant_row = await session.get(Tenant, tenant_id)
     accounts = raw["accounts"]
     platforms = raw["platforms"]
     safes = raw["safes"]
@@ -506,6 +565,27 @@ async def _build_report(
     sia_details = raw["sia_details"]
     activities_by_id = raw["activities_by_id"]
     data_warnings = list(data_warnings)
+
+    # Safes y cuentas internas de CyberArk (PSM, VaultInternal,
+    # TelemetryConfig, <CPM>_Accounts...) no son del cliente: no van al
+    # reporte. En Acme generaban "5 cuentas sin plataforma" (PSMConnect,
+    # PSMAdminConnect, PluginManagerUser...) y Safes "sin CPM" que no
+    # corresponden (docs/specs/done/itr-correcciones-acme.md, punto 2).
+    system_safes = _itr_system_safes(component_lists)
+    # Plataformas que usan las cuentas de sistema (p. ej. la de PSMConnect):
+    # al sacar esas cuentas quedarían en 0, pero no son plataformas "sin uso".
+    system_platform_ids = {
+        a.get("platformId")
+        for a in accounts
+        if a.get("platformId") and _in_system_safe(a.get("safeName"), system_safes)
+    }
+    accounts = [a for a in accounts if not _in_system_safe(a.get("safeName"), system_safes)]
+    kept_ids = {a.get("id") for a in accounts}
+    activities_by_id = {k: v for k, v in (activities_by_id or {}).items() if k in kept_ids}
+    safes = [s for s in safes if not _in_system_safe(s.get("safeName"), system_safes)]
+    safe_members_raw = [
+        m for m in (safe_members_raw or []) if not _in_system_safe(m.get("safeName"), system_safes)
+    ]
     # La pestaña de SIA ya sabe mostrar el motivo real de la falla (403 por
     # licencia/rol, típicamente) en vez de un "no configurado" genérico.
     sia_connectors_error = (raw.get("source_errors") or {}).get("sia_connectors")
@@ -513,7 +593,7 @@ async def _build_report(
     # ---- Compliance: versión propia de PAM Web Console (ver docstring del módulo) ----
     # `filter_lists`/`component_lists` (del `raw` recién armado o de caché)
     # ya vienen resueltos (`_ok()` aplicado al armar `raw` — lista o `None`,
-    # nunca una excepción), así que no hace falta volver a envolverlos acá.
+    # nunca una excepción), así que no hace falta volver a envolverlos aquí.
     platform_days = analysis.platform_policy_days(platforms)
     policy_failure_rows = filter_lists[0]
     policy_failure_ids = (
@@ -539,7 +619,9 @@ async def _build_report(
 
     # ---- El resto: pipeline de ITR, verbatim ----
     acc = itr_analysis.analyze_accounts(accounts)
-    plat = itr_analysis.analyze_platforms(platforms, acc["by_platform"])
+    plat = itr_analysis.analyze_platforms(
+        platforms, acc["by_platform"], system_platform_ids=system_platform_ids
+    )
     safes_enriched = _with_account_counts(safes, acc["by_safe"])
     saf = itr_analysis.analyze_safes(safes_enriched, safe_members_raw)
     cpm_errors = itr_analysis.analyze_cpm_errors(accounts, acc["failed_ids"])
@@ -552,7 +634,7 @@ async def _build_report(
         # a pedido de Alex (2026-09-29), no aportan al reporte de un tenant
         # cloud. Al sacar la clave completa de `components_raw`, también
         # desaparecen sus cuentas de servicio (ej. PVWAAppUser) de la tabla
-        # de conectividad detallada, que sólo itera lo que quede acá.
+        # de conectividad detallada, que sólo itera lo que quede aquí.
         components_raw = {
             k: v for k, v in components_raw.items() if k not in _CLOUD_MANAGED_COMPONENT_IDS
         }
@@ -564,6 +646,18 @@ async def _build_report(
     users_analysis = itr_analysis.analyze_users(users_raw, safe_members_raw, identity_users_raw)
     safe_members_analysis = itr_analysis.analyze_safe_members(safe_members_raw)
     accounts_table = itr_analysis.analyze_accounts_table(accounts, activities_by_id)
+    # Tabla extra de detalle por cliente (ej. Umbrella): sólo se calcula si el
+    # override del cliente trae el parcial que la muestra.
+    client_templates_dir = report_builder.client_templates_dir_for(tenant_id)
+    accounts_detail = (
+        itr_analysis.analyze_accounts_detail(
+            accounts, platforms, safe_members_raw, activities_by_id
+        )
+        if report_builder.client_has_template(
+            client_templates_dir, "partials/_accounts_extra.html.j2"
+        )
+        else []
+    )
     accounts_created_labels, accounts_created_values = (
         itr_analysis.analyze_accounts_created_by_month(accounts)
     )
@@ -576,6 +670,15 @@ async def _build_report(
             "DisabledPasswordByCPM": filter_lists[2] or [],
         },
         failed_ids=acc["failed_ids"],
+        # Misma columna "Compliant" que el % del encabezado (ver la spec
+        # docs/specs/done/itr-correcciones-acme.md, punto 1b).
+        non_compliant_ids=analysis.non_compliant_account_ids(
+            accounts,
+            policy_failure_ids=policy_failure_ids,
+            platform_days=platform_days,
+            default_stale_days=stale_days,
+            exempt_ids=compliance_exempt_ids,
+        ),
     )
     # Vacío si no se pidió Sesiones — mismo criterio de siempre, no rompe
     # la firma no-opcional de `build_html_report`.
@@ -651,8 +754,10 @@ async def _build_report(
             client_logo_path=client_logo_path,
             infra_data=infra_data,
             excluded_tabs=excluded_tabs,
-            client_templates_dir=report_builder.client_templates_dir_for(tenant_id),
+            client_templates_dir=client_templates_dir,
+            accounts_detail=accounts_detail,
             data_warnings=data_warnings,
+            license_expiration=tenant_row.license_expiration if tenant_row else None,
         )
     finally:
         if client_logo_path:
@@ -668,13 +773,40 @@ async def _build_report(
     }
 
 
+async def build_for_tenant(
+    session: AsyncSession,
+    tenant,
+    raw: dict[str, Any],
+    *,
+    excluded_tabs: set[str],
+    cache_hit: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Arma el HTML del ITR de un `Tenant` ya cargado a partir de `raw`
+    (`fetch_raw`). Mismo cálculo que el endpoint manual; lo usa el job
+    mensual, que no tiene request ni operador."""
+    is_privilege_cloud = tenant.deployment == Deployment.privilege_cloud
+    return await _build_report(
+        session,
+        tenant.id,
+        raw,
+        stale_days=tenant.compliance_stale_days,
+        client_name=tenant.client,
+        environment_name="Privilege Cloud ISPSS" if is_privilege_cloud else "PAM Self-Hosted",
+        logo_bytes=tenant.client_logo,
+        logo_content_type=tenant.client_logo_content_type,
+        is_privilege_cloud=is_privilege_cloud,
+        excluded_tabs=excluded_tabs,
+        data_warnings=_data_warnings(raw, cache_hit),
+    )
+
+
 async def _audit(
     session: AsyncSession,
     op: Operator,
     request: Request,
     tenant_id: str,
     result: str,
-    detail: dict,
+    detail: dict[str, Any],
     reason: str,
 ) -> None:
     await audit.record(
@@ -690,7 +822,7 @@ async def _audit(
     await session.commit()
 
 
-def _infra_file_dict(row: ItrInfraFile) -> dict:
+def _infra_file_dict(row: ItrInfraFile) -> dict[str, Any]:
     return {
         "id": row.id,
         "filename": row.filename,
@@ -705,7 +837,7 @@ async def list_infra_files(
     tenant_id: str,
     _: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Los `HealthCheck_*.json` ya cargados para este tenant — alimentan la
     pestaña Infraestructura del reporte ITR (ver docstring del módulo).
     Mismo RBAC que generar el reporte: `tenant_admin+`."""
@@ -730,7 +862,7 @@ async def upload_infra_files(
     files: list[UploadFile] = File(...),
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Sube uno o más `HealthCheck_<host>_<timestamp>.json` (el nombre que
     ya trae el `.ps1` de referencia) — uno por servidor del cliente. Un
     archivo con el nombre mal formado o que supere el tamaño máximo se
@@ -813,11 +945,11 @@ async def upload_infra_files(
 @router.delete("/itr/infra-files/{file_id}")
 async def delete_infra_file(
     tenant_id: str,
-    file_id: int,
+    file_id: DbId,
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     row = await session.get(ItrInfraFile, file_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="archivo no encontrado")

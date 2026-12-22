@@ -29,6 +29,22 @@ log = logging.getLogger("pam.cyberark")
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
+def member_path_segment(name: str) -> str:
+    """Nombre de un miembro como ÚLTIMO segmento de una URL del PVWA
+    (`/API/Safes/{id}/Members/{name}`, `/API/UserGroups/{id}/members/{name}`).
+
+    Se codifica (puede traer `\\` de un usuario de directorio o espacios). Si
+    el nombre tiene un punto, se agrega una barra final: el PVWA de Privilege
+    Cloud toma lo que sigue al último punto como extensión de archivo y
+    responde 404 aunque el miembro exista (`felipe.acevedo@pamlab`,
+    `usuario.prueba@cyberark.cloud.52532`; probado en el lab el 2026-12-11: 404
+    sin la barra y 200 con ella, codificando o no el `@` y el punto). Los
+    nombres sin punto no cambian (con barra también responden 200, pero no
+    hace falta tocarlos)."""
+    segment = quote(name, safe="")
+    return f"{segment}/" if "." in name else segment
+
+
 def accounts_filter(safe_name: str | None, modified_after: int | None) -> str | None:
     """Arma el parámetro `filter` de Get Accounts (Gen2). Lo único que la API
     soporta filtrar server-side: `safeName eq` y `modificationTime gt`."""
@@ -57,7 +73,7 @@ def isp_service_url(sia_connector_url: str, service: str) -> str:
     return f"https://{labels[0]}.{service}.cyberark.cloud"
 
 
-def _items(data: Any, *keys: str) -> list:
+def _items(data: Any, *keys: str) -> list[Any]:
     """Lista de una respuesta que puede venir como array suelto o envuelta
     en alguna de `keys`."""
     if isinstance(data, list):
@@ -129,9 +145,9 @@ class CyberArkClient:
         method: str,
         path: str,
         *,
-        params: dict | None = None,
+        params: dict[str, Any] | None = None,
         json: Any = None,
-        data: dict | None = None,
+        data: dict[str, Any] | None = None,
         max_retries: int = 4,
         retry_safe: bool = True,
         raw: bool = False,
@@ -214,7 +230,7 @@ class CyberArkClient:
 
         raise UpstreamError(f"{method} {path} -> agotó reintentos ({last_err})")
 
-    async def get(self, path: str, params: dict | None = None) -> Any:
+    async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return await self._request("GET", path, params=params)
 
     async def post(
@@ -222,8 +238,8 @@ class CyberArkClient:
         path: str,
         json: Any = None,
         *,
-        params: dict | None = None,
-        data: dict | None = None,
+        params: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
         retry_safe: bool = False,
         raw: bool = False,
         headers: dict[str, str] | None = None,
@@ -249,13 +265,13 @@ class CyberArkClient:
     async def delete(self, path: str) -> Any:
         return await self._request("DELETE", path)  # idempotente
 
-    async def update_account(self, account_id: str, patch: list[dict]) -> dict:
+    async def update_account(self, account_id: str, patch: list[dict[str, Any]]) -> dict[str, Any]:
         """PATCH /API/Accounts/{id} con un cuerpo JSON Patch (RFC 6902).
         Devuelve la cuenta actualizada."""
         data = await self.patch(f"/API/Accounts/{account_id}", json=patch)
         return data if isinstance(data, dict) else {}
 
-    async def link_account(self, account_id: str, body: dict) -> dict:
+    async def link_account(self, account_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST /API/Accounts/{id}/LinkAccount — vincula una cuenta (logon /
         reconcile / otra) a la cuenta destino. Idempotente: re-linkear el
         mismo `extraPasswordIndex` reemplaza el vínculo -> `retry_safe=True`."""
@@ -264,12 +280,12 @@ class CyberArkClient:
         )
         return data if isinstance(data, dict) else {}
 
-    async def unlink_account(self, account_id: str, index: int) -> dict:
+    async def unlink_account(self, account_id: str, index: int) -> dict[str, Any]:
         """DELETE /API/Accounts/{id}/LinkAccount/{index} — quita un vínculo."""
         data = await self.delete(f"/API/Accounts/{account_id}/LinkAccount/{index}")
         return data if isinstance(data, dict) else {}
 
-    async def _cpm_action(self, account_id: str, action: str) -> dict:
+    async def _cpm_action(self, account_id: str, action: str) -> dict[str, Any]:
         """POST /API/Accounts/{id}/{Change|Verify|Reconcile} — encola una
         operación del CPM/SRS. Asíncrono: el 200 = pedido encolado. Sin
         reintento (un timeout no debe re-disparar el CPM)."""
@@ -284,26 +300,26 @@ class CyberArkClient:
             )
         return data if isinstance(data, dict) else {}
 
-    async def change_account(self, account_id: str) -> dict:
+    async def change_account(self, account_id: str) -> dict[str, Any]:
         return await self._cpm_action(account_id, "Change")
 
-    async def verify_account(self, account_id: str) -> dict:
+    async def verify_account(self, account_id: str) -> dict[str, Any]:
         return await self._cpm_action(account_id, "Verify")
 
-    async def reconcile_account(self, account_id: str) -> dict:
+    async def reconcile_account(self, account_id: str) -> dict[str, Any]:
         return await self._cpm_action(account_id, "Reconcile")
 
     async def get_all(
         self,
         path: str,
         *,
-        params: dict | None = None,
+        params: dict[str, Any] | None = None,
         key: str = "value",
         page_size: int = 1000,
-    ) -> list:
+    ) -> list[Any]:
         """Pagina offset/limit hasta traer todo."""
         merged = dict(params or {})
-        out: list = []
+        out: list[Any] = []
         offset = 0
         while True:
             merged.update({"offset": offset, "limit": page_size})
@@ -324,7 +340,7 @@ class CyberArkClient:
         except CyberArkError:
             return await self.get("/WebServices/PIMServices.svc/Verify")
 
-    async def list_accounts(self, search: str | None = None) -> list:
+    async def list_accounts(self, search: str | None = None) -> list[Any]:
         params = {"search": search} if search else None
         return await self.get_all("/API/Accounts", params=params)
 
@@ -337,14 +353,14 @@ class CyberArkClient:
         limit: int = 100,
         safe_name: str | None = None,
         modified_after: int | None = None,
-    ) -> tuple[list, int]:
+    ) -> tuple[list[Any], int]:
         """Una página de cuentas + el total real (campo `count` de la API).
 
         `safe_name` / `modified_after` se traducen al parámetro `filter` de
         Gen2 (`safeName eq` / `modificationTime gt`), lo único que la API
         soporta filtrar server-side.
         """
-        params: dict = {"offset": offset, "limit": limit}
+        params: dict[str, Any] = {"offset": offset, "limit": limit}
         if search:
             params["search"] = search
         if sort:
@@ -371,8 +387,8 @@ class CyberArkClient:
         sort: str | None = None,
         offset: int = 0,
         limit: int = 100,
-    ) -> tuple[list, int]:
-        params: dict = {"offset": offset, "limit": limit, "includeAccounts": "false"}
+    ) -> tuple[list[Any], int]:
+        params: dict[str, Any] = {"offset": offset, "limit": limit, "includeAccounts": "false"}
         if search:
             params["search"] = search
         if sort:
@@ -382,16 +398,16 @@ class CyberArkClient:
             raise UpstreamError(f"Get Safes -> respuesta inesperada: {data!r}")
         return data.get("value", []), int(data.get("count", 0))
 
-    async def get_account(self, account_id: str) -> dict:
+    async def get_account(self, account_id: str) -> dict[str, Any]:
         return await self.get(f"/API/Accounts/{account_id}")
 
-    async def get_safe(self, safe_id: str) -> dict:
+    async def get_safe(self, safe_id: str) -> dict[str, Any]:
         """GET /API/Safes/{safeUrlId} — un Safe puntual (valida existencia +
         trae managingCPM). 404 si no existe."""
         data = await self.get(f"/API/Safes/{safe_id}")
         return data if isinstance(data, dict) else {}
 
-    async def get_platform_details(self, platform_id: str) -> dict:
+    async def get_platform_details(self, platform_id: str) -> dict[str, Any]:
         """GET /API/Platforms/{platformId} — "Get Platform Details": la
         política de gestión de contraseñas del CPM (retries, complejidad,
         notificaciones…), NO el esquema de campos del "Add Account" de PVWA
@@ -401,18 +417,18 @@ class CyberArkClient:
         data = await self.get(f"/API/Platforms/{platform_id}")
         return data if isinstance(data, dict) else {}
 
-    async def create_account(self, body: dict) -> dict:
+    async def create_account(self, body: dict[str, Any]) -> dict[str, Any]:
         """POST /API/Accounts — alta de cuenta. NO idempotente (un timeout
         puede haber creado la cuenta igual) -> sin reintento."""
         data = await self.post("/API/Accounts", json=body, retry_safe=False)
         return data if isinstance(data, dict) else {}
 
-    async def create_safe(self, body: dict) -> dict:
+    async def create_safe(self, body: dict[str, Any]) -> dict[str, Any]:
         """POST /API/Safes — alta de safe. NO idempotente -> sin reintento."""
         data = await self.post("/API/Safes", json=body, retry_safe=False)
         return data if isinstance(data, dict) else {}
 
-    async def update_safe(self, safe_id: str, body: dict) -> dict:
+    async def update_safe(self, safe_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """PUT /API/Safes/{safeUrlId} — Update Safe (descripción, CPM,
         retención, OLAC). Idempotente."""
         data = await self.put(f"/API/Safes/{safe_id}", json=body)
@@ -429,13 +445,13 @@ class CyberArkClient:
         silencioso duplicaría el evento "Retrieve" en el audit nativo de
         CyberArk (y si el platform tiene "Change password immediately after
         every Retrieve", podría disparar dos rotaciones). El valor devuelto
-        NUNCA se loguea (ni acá ni en `detail` de audit).
+        NUNCA se loguea (ni aquí ni en `detail` de audit).
 
         `version`: si viene, pide una versión HISTÓRICA de la contraseña en
         vez de la vigente (mismo endpoint, verificado contra `psPAS`
         `Get-PASAccountPassword` — el parámetro real es `Version`,
         mayúscula). Ver docs/specs/done/account-password-versions.md."""
-        body: dict = {"reason": reason}
+        body: dict[str, Any] = {"reason": reason}
         if version is not None:
             body["Version"] = version
         data = await self.post(
@@ -445,7 +461,7 @@ class CyberArkClient:
         )
         return str(data) if data is not None else ""
 
-    async def list_password_versions(self, account_id: str) -> list:
+    async def list_password_versions(self, account_id: str) -> list[Any]:
         """GET /API/Accounts/{id}/Secret/Versions?showTemporary=false —
         metadata de versiones históricas de la contraseña (fecha/hora/
         quién la modificó), SIN el valor. Verificado contra `psPAS`
@@ -494,21 +510,21 @@ class CyberArkClient:
         """DELETE /API/Safes/{safeUrlId}."""
         await self.delete(f"/API/Safes/{safe_id}")
 
-    async def account_activities(self, account_id: str) -> list:
+    async def account_activities(self, account_id: str) -> list[Any]:
         data = await self.get(f"/API/Accounts/{account_id}/Activities")
         if isinstance(data, dict):
             rows = data.get("Activities") or data.get("value") or []
             return rows if isinstance(rows, list) else []
         return data if isinstance(data, list) else []
 
-    async def list_safes(self) -> list:
+    async def list_safes(self) -> list[Any]:
         return await self.get_all("/API/Safes", params={"includeAccounts": "false"})
 
-    async def saved_filter_accounts(self, saved_filter: str) -> list:
+    async def saved_filter_accounts(self, saved_filter: str) -> list[Any]:
         """Cuentas que matchean un savedFilter de Get Accounts (compliance)."""
         return await self.get_all("/API/Accounts", params={"savedFilter": saved_filter})
 
-    async def component_details(self, component_id: str) -> list | None:
+    async def component_details(self, component_id: str) -> list[Any] | None:
         """Instancias de un componente; None si no aplica (404) o sin permiso (403)."""
         try:
             data = await self.get(f"/API/ComponentsMonitoringDetails/{component_id}")
@@ -516,7 +532,7 @@ class CyberArkClient:
             return None
         return data.get("ComponentsDetails", []) if isinstance(data, dict) else []
 
-    async def components_monitoring_summary(self) -> dict | None:
+    async def components_monitoring_summary(self) -> dict[str, Any] | None:
         """GET /API/ComponentsMonitoringSummary — {"Components": [...],
         "Vaults": [...]}. None si no aplica (404) o sin permiso (403),
         mismo criterio que component_details. Verificado vía el código
@@ -537,14 +553,14 @@ class CyberArkClient:
     # docs/specs/done/itr-report.md); ninguno se usa todavía en otra
     # parte de PAM Web Console.
     # ------------------------------------------------------------------ #
-    async def get_license_report(self) -> dict:
+    async def get_license_report(self) -> dict[str, Any]:
         """GET /API/licenses/pcloud/ — mismo dominio que Accounts/
         Safes/Platforms, no hace falta `connector_management_url`/
         `sia_connector_url`."""
         data = await self.get("/API/licenses/pcloud/")
         return data if isinstance(data, dict) else {}
 
-    async def list_connectors(self) -> list:
+    async def list_connectors(self) -> list[Any]:
         """GET /api/connectors del servicio Connector Management —
         dominio propio (`connector_management_url`), mismo bearer token.
         Cada conector trae host/versión/estado + sus `components`
@@ -556,7 +572,7 @@ class CyberArkClient:
             return []
         return data.get("connectors") or data.get("value") or []
 
-    async def list_connector_pools(self) -> list:
+    async def list_connector_pools(self) -> list[Any]:
         """GET /api/connector-pools de Connector Management — los pools
         (`{"connectorPools": [{poolId, name, description, ...}]}`). Mismo
         dominio y bearer token que `list_connectors`."""
@@ -567,19 +583,19 @@ class CyberArkClient:
             return []
         return data.get("connectorPools") or data.get("value") or []
 
-    async def list_sia_connectors(self) -> list:
+    async def list_sia_connectors(self) -> list[Any]:
         """GET /api/connectors del servicio SIA Connector API
         (`sia_connector_url`) — la tabla "SIA Connectors" del portal,
         DISTINTA de Connector Management. Paginada por cursor
         (`continuationToken`, confirmado contra Globex — no se probó
         con más de una página, el tenant de referencia sólo tenía 2
-        conectores). Un 403 acá normalmente significa que Secure
+        conectores). Un 403 aquí normalmente significa que Secure
         Infrastructure Access no está licenciado en el tenant, o que el
         service account no tiene el rol "SIA Admin" en Identity
         Administration (separado de los roles de Privilege Cloud)."""
         if not self.sia_connector_url:
             raise CyberArkError("sia_connector_url no está configurado para este tenant")
-        items: list = []
+        items: list[Any] = []
         continuation_token: str | None = None
         while True:
             params = {"continuationToken": continuation_token} if continuation_token else None
@@ -592,7 +608,7 @@ class CyberArkClient:
                 break
         return items
 
-    async def get_sia_connector_details(self, connector_id: str) -> dict | None:
+    async def get_sia_connector_details(self, connector_id: str) -> dict[str, Any] | None:
         """GET /api/connectors/{id} de SIA — a diferencia de la lista
         (sólo trae `isLatestVersion`), este sí trae la versión objetivo
         de upgrade. Hay que pedirlo conector por conector. None si no se
@@ -605,13 +621,13 @@ class CyberArkClient:
 
     async def get_all_sia_connector_details(
         self, connector_ids: list[str]
-    ) -> dict[str, dict | None]:
+    ) -> dict[str, dict[str, Any] | None]:
         """`get_sia_connector_details` para varios conectores EN
         PARALELO (mismo semáforo de concurrencia que cualquier otra
         llamada del cliente) — None por id si ese conector puntual
         falló, no corta a los demás."""
 
-        async def _one(cid: str) -> tuple[str, dict | None]:
+        async def _one(cid: str) -> tuple[str, dict[str, Any] | None]:
             try:
                 return cid, await self.get_sia_connector_details(cid)
             except CyberArkError:
@@ -633,11 +649,11 @@ class CyberArkClient:
             raise CyberArkError("sia_connector_url no está configurado para este tenant")
         return isp_service_url(self.sia_connector_url, service)
 
-    async def list_uap_policies(self, target_category: str) -> list:
+    async def list_uap_policies(self, target_category: str) -> list[Any]:
         """GET api/policies del servicio UAP (políticas unificadas),
         filtrado por categoría (`VM` | `DB`). Paginado por `nextToken`."""
         base = self.isp_service_url("uap")
-        items: list = []
+        items: list[Any] = []
         next_token: str | None = None
         for _ in range(_MAX_PAGES):
             params: dict[str, Any] = {
@@ -655,16 +671,16 @@ class CyberArkClient:
                 break
         return items
 
-    async def get_uap_policy(self, policy_id: str) -> dict:
+    async def get_uap_policy(self, policy_id: str) -> dict[str, Any]:
         base = self.isp_service_url("uap")
         data = await self.get(f"{base}/api/policies/{quote(policy_id, safe='')}")
         return data if isinstance(data, dict) else {}
 
-    async def list_sia_vm_policies(self) -> list:
+    async def list_sia_vm_policies(self) -> list[Any]:
         """GET api/access-policies (políticas de VM legado). Paginado por
         `offset` contra `totalCount`."""
         base = self.isp_service_url("dpa")
-        items: list = []
+        items: list[Any] = []
         for _ in range(_MAX_PAGES):
             data = await self.get(f"{base}/api/access-policies", params={"offset": len(items)})
             page = (data.get("items") if isinstance(data, dict) else None) or []
@@ -674,27 +690,27 @@ class CyberArkClient:
                 break
         return items
 
-    async def list_sia_db_policies(self) -> list:
+    async def list_sia_db_policies(self) -> list[Any]:
         """GET api/adb/access-policies (políticas de DB legado), sin paginar
         en el SDK."""
         base = self.isp_service_url("dpa")
         data = await self.get(f"{base}/api/adb/access-policies")
         return _items(data, "items")
 
-    async def get_sia_policy(self, kind: str, policy_id: str) -> dict:
+    async def get_sia_policy(self, kind: str, policy_id: str) -> dict[str, Any]:
         """Detalle de una política legado; `kind` = `vm` | `db`."""
         base = self.isp_service_url("dpa")
         prefix = "api/adb/access-policies" if kind == "db" else "api/access-policies"
         data = await self.get(f"{base}/{prefix}/{quote(policy_id, safe='')}")
         return data if isinstance(data, dict) else {}
 
-    async def list_sm_sessions(self, search: str | None, limit: int = 500) -> tuple[list, int]:
+    async def list_sm_sessions(self, search: str | None, limit: int = 500) -> tuple[list[Any], int]:
         """GET api/sessions de Session Monitoring (compartido entre servicios
         de la plataforma). Sin `search` devuelve las últimas 24 h. Paginado
         por `offset`; corta en `limit` filas. Devuelve (sesiones, total
         filtrado según CyberArk)."""
         base = self.isp_service_url("sessionmonitoring")
-        items: list = []
+        items: list[Any] = []
         total = 0
         for _ in range(_MAX_PAGES):
             params: dict[str, Any] = {"offset": len(items)} if items else {}
@@ -710,15 +726,15 @@ class CyberArkClient:
                 break
         return items[:limit], max(total, len(items))
 
-    async def get_sm_session(self, session_id: str) -> dict:
+    async def get_sm_session(self, session_id: str) -> dict[str, Any]:
         base = self.isp_service_url("sessionmonitoring")
         data = await self.get(f"{base}/api/sessions/{quote(session_id, safe='')}")
         return data if isinstance(data, dict) else {}
 
-    async def list_sm_session_activities(self, session_id: str, limit: int = 1000) -> list:
+    async def list_sm_session_activities(self, session_id: str, limit: int = 1000) -> list[Any]:
         base = self.isp_service_url("sessionmonitoring")
         url = f"{base}/api/sessions/{quote(session_id, safe='')}/activities"
-        items: list = []
+        items: list[Any] = []
         for _ in range(_MAX_PAGES):
             data = await self.get(url, params={"offset": len(items)} if items else None)
             page = (data.get("activities") if isinstance(data, dict) else None) or []
@@ -727,24 +743,24 @@ class CyberArkClient:
                 break
         return items[:limit]
 
-    async def list_sia_db_resources(self) -> list:
+    async def list_sia_db_resources(self) -> list[Any]:
         """GET api/adb/resources — bases de datos registradas en SIA."""
         base = self.isp_service_url("dpa")
         return _items(await self.get(f"{base}/api/adb/resources"), "items")
 
-    async def list_sia_target_sets(self) -> list:
+    async def list_sia_target_sets(self) -> list[Any]:
         """GET api/targetsets — target sets de VM (dominio/sufijo/target)."""
         base = self.isp_service_url("dpa")
         return _items(await self.get(f"{base}/api/targetsets"), "target_sets", "targetSets")
 
-    async def list_sia_db_secrets(self) -> list:
+    async def list_sia_db_secrets(self) -> list[Any]:
         """GET api/adb/secretsmgmt/secrets — METADATOS de los secretos de DB
         (el valor nunca viene en el listado; igual `app.domain.sia` filtra
         por lista blanca)."""
         base = self.isp_service_url("dpa")
         return _items(await self.get(f"{base}/api/adb/secretsmgmt/secrets"), "secrets")
 
-    async def list_sia_vm_secrets(self) -> list:
+    async def list_sia_vm_secrets(self) -> list[Any]:
         """GET api/secrets — secretos de VM (ProvisionerUser/PCloudAccount),
         sin el valor."""
         base = self.isp_service_url("dpa")
@@ -753,7 +769,7 @@ class CyberArkClient:
         )
         return _items(data, "secrets", "items")
 
-    async def get_sia_pcloud_account(self, secret_id: str) -> dict | None:
+    async def get_sia_pcloud_account(self, secret_id: str) -> dict[str, Any] | None:
         """Cuenta de Privilege Cloud a la que apunta una strong account
         `PCloudAccount`: la lista de `api/secrets` no la trae. Misma llamada
         que hace el portal al abrir la strong account (capturada en Globex
@@ -775,13 +791,13 @@ class CyberArkClient:
                 return acc
         return None
 
-    async def get_sia_settings(self) -> dict:
+    async def get_sia_settings(self) -> dict[str, Any]:
         """GET api/settings — configuración del servicio SIA del tenant."""
         base = self.isp_service_url("dpa")
         data = await self.get(f"{base}/api/settings")
         return data if isinstance(data, dict) else {}
 
-    async def live_sessions(self) -> list:
+    async def live_sessions(self) -> list[Any]:
         """Sesiones PSM en curso (Get Live Sessions)."""
         data = await self.get("/API/LiveSessions", params={"Limit": 1000})
         if isinstance(data, dict):
@@ -789,7 +805,7 @@ class CyberArkClient:
             return rows if isinstance(rows, list) else []
         return data if isinstance(data, list) else []
 
-    async def get_live_session(self, session_id: str) -> dict:
+    async def get_live_session(self, session_id: str) -> dict[str, Any]:
         """GET /API/LiveSessions/{id} — una sesión PSM puntual. Verificado
         contra `Get-PASPSMSession` de `psPAS` (docs.cyberark.com bloqueó el
         fetch automatizado)."""
@@ -817,7 +833,7 @@ class CyberArkClient:
         safe: str | None = None,
         search: str | None = None,
         limit: int = 25,
-    ) -> list:
+    ) -> list[Any]:
         """GET /API/Recordings — grabaciones de sesiones PSM YA TERMINADAS
         (distinto de `live_sessions`). Verificado contra la doc oficial de
         CyberArk ("Get recordings", portal Privilege Cloud con Secrets
@@ -836,7 +852,7 @@ class CyberArkClient:
             return rows if isinstance(rows, list) else []
         return data if isinstance(data, list) else []
 
-    async def get_recording_activities(self, session_id: str) -> list:
+    async def get_recording_activities(self, session_id: str) -> list[Any]:
         """GET /API/Recordings/{id}/activities — eventos capturados durante
         la grabación (comandos, sucesos). `session_id` es el `SessionID` que
         ya trae cada fila de `list_recordings` — no un `RecordingID`
@@ -882,15 +898,15 @@ class CyberArkClient:
         )
         return data if isinstance(data, bytes) else bytes(data or b"")
 
-    async def safe_members(self, safe_id: str) -> list:
+    async def safe_members(self, safe_id: str) -> list[Any]:
         """Miembros de un Safe puntual (paginado)."""
         return await self.get_all(f"/API/Safes/{safe_id}/Members/", key="value", page_size=25)
 
-    async def list_platforms(self) -> list:
+    async def list_platforms(self) -> list[Any]:
         data = await self.get("/API/Platforms")
         return data.get("Platforms", data.get("value", []))
 
-    async def list_psm_servers(self) -> list:
+    async def list_psm_servers(self) -> list[Any]:
         """PSM configurados en el tenant (Get PSM Servers)."""
         data = await self.get("/API/PSM/Servers")
         if isinstance(data, dict):
@@ -898,7 +914,7 @@ class CyberArkClient:
             return rows if isinstance(rows, list) else []
         return data if isinstance(data, list) else []
 
-    async def list_target_platforms(self) -> list:
+    async def list_target_platforms(self) -> list[Any]:
         """GET /API/Platforms/Targets/ ("Get target platforms") — a
         diferencia de `list_platforms()`, trae el ID NUMÉRICO interno que
         exige la API de gestión de sesiones (`get_platform_psm`/
@@ -910,14 +926,16 @@ class CyberArkClient:
             return rows if isinstance(rows, list) else []
         return data if isinstance(data, list) else []
 
-    async def get_platform_psm(self, numeric_id: int | str) -> dict:
+    async def get_platform_psm(self, numeric_id: int | str) -> dict[str, Any]:
         """GET /API/Platforms/Targets/{id}/PrivilegedSessionManagement/ — el
         objeto COMPLETO de gestión de sesiones de la plataforma (PSMServerId,
         PSMServerName, PSMConnectors, ...)."""
         data = await self.get(f"/API/Platforms/Targets/{numeric_id}/PrivilegedSessionManagement/")
         return data if isinstance(data, dict) else {}
 
-    async def update_platform_psm(self, numeric_id: int | str, body: dict) -> dict:
+    async def update_platform_psm(
+        self, numeric_id: int | str, body: dict[str, Any]
+    ) -> dict[str, Any]:
         """PUT /API/Platforms/Targets/{id}/PrivilegedSessionManagement/ —
         reemplaza el objeto COMPLETO (no hace merge). `body` debe ser el
         objeto actual completo con sólo PSMServerId/PSMServerName mutados —
@@ -943,7 +961,9 @@ class CyberArkClient:
         `activate_target_platform`, misma fuente (`Disable-PASPlatform`)."""
         await self.post(f"/API/Platforms/Targets/{numeric_id}/Deactivate")
 
-    async def duplicate_target_platform(self, numeric_id: int | str, body: dict) -> dict:
+    async def duplicate_target_platform(
+        self, numeric_id: int | str, body: dict[str, Any]
+    ) -> dict[str, Any]:
         """POST /API/Platforms/Targets/{id}/Duplicate — crea una copia de la
         plataforma (`body`: `{name, description}`). Verificado contra
         `Copy-PASPlatform` de `psPAS`. NO idempotente (un timeout puede
@@ -953,7 +973,7 @@ class CyberArkClient:
         )
         return data if isinstance(data, dict) else {}
 
-    async def import_platform(self, file_bytes: bytes) -> dict:
+    async def import_platform(self, file_bytes: bytes) -> dict[str, Any]:
         """POST /API/Platforms/Import — crea una plataforma NUEVA a partir
         de un paquete `.zip` (formato "Export Platform"). NO idempotente
         (un timeout puede haber creado la plataforma igual) -> sin
@@ -970,7 +990,7 @@ class CyberArkClient:
     async def delete_target_platform(self, numeric_id: int | str) -> None:
         """DELETE /API/Platforms/Targets/{id} — verificado contra
         `Remove-PASPlatform` de `psPAS`. Ver docs/specs/platform-lifecycle.md
-        (guarda un backup del "Export Platform" ANTES de llamar acá)."""
+        (guarda un backup del "Export Platform" ANTES de llamar aquí)."""
         await self.delete(f"/API/Platforms/Targets/{numeric_id}")
 
     async def export_platform(self, platform_id: str) -> bytes:
@@ -987,46 +1007,48 @@ class CyberArkClient:
         )
         return data if isinstance(data, bytes) else bytes(data or b"")
 
-    async def list_users(self, search: str | None = None) -> list:
+    async def list_users(self, search: str | None = None) -> list[Any]:
         params: dict[str, str] = {"ExtendedDetails": "true"}
         if search:
             params["search"] = search
         data = await self.get("/API/Users", params=params)
         return data.get("Users", data.get("value", []))
 
-    async def add_safe_member(self, safe_id: str, body: dict) -> dict:
+    async def add_safe_member(self, safe_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST /API/Safes/{safeUrlId}/Members — agrega un miembro. NO
         idempotente (un 2º POST del mismo miembro devuelve 409) -> sin
         reintento."""
         data = await self.post(f"/API/Safes/{safe_id}/Members", json=body, retry_safe=False)
         return data if isinstance(data, dict) else {}
 
-    async def update_safe_member(self, safe_id: str, member_name: str, body: dict) -> dict:
+    async def update_safe_member(
+        self, safe_id: str, member_name: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
         """PUT /API/Safes/{safeUrlId}/Members/{memberName} — permisos/
         vencimiento de un miembro existente. Idempotente. `member_name` se
         codifica (puede traer `\\` de un usuario de directorio o espacios,
         inválidos sin codificar en un segmento de path)."""
-        path = f"/API/Safes/{safe_id}/Members/{quote(member_name, safe='')}"
+        path = f"/API/Safes/{safe_id}/Members/{member_path_segment(member_name)}"
         data = await self.put(path, json=body)
         return data if isinstance(data, dict) else {}
 
     async def remove_safe_member(self, safe_id: str, member_name: str) -> None:
         """DELETE /API/Safes/{safeUrlId}/Members/{memberName}. Idempotente."""
-        path = f"/API/Safes/{safe_id}/Members/{quote(member_name, safe='')}"
+        path = f"/API/Safes/{safe_id}/Members/{member_path_segment(member_name)}"
         await self.delete(path)
 
-    async def get_user(self, user_id: str) -> dict:
+    async def get_user(self, user_id: str) -> dict[str, Any]:
         """Un usuario del Vault puntual (Get User Details)."""
         data = await self.get(f"/API/Users/{user_id}")
         return data if isinstance(data, dict) else {}
 
-    async def activate_user(self, user_id: str) -> dict:
+    async def activate_user(self, user_id: str) -> dict[str, Any]:
         """POST /API/Users/{id}/activate — reactiva un usuario suspendido por
         intentos fallidos de login. Idempotente (estado final = activo)."""
         data = await self.post(f"/API/Users/{user_id}/activate", retry_safe=True)
         return data if isinstance(data, dict) else {}
 
-    async def create_user(self, body: dict) -> dict:
+    async def create_user(self, body: dict[str, Any]) -> dict[str, Any]:
         """POST /api/Users — alta de usuario del Vault. NO idempotente (un
         timeout puede haber creado el usuario igual) -> sin reintento. Ver
         docs/specs/vault-users-groups-crud.md (casing de campos verificado
@@ -1034,7 +1056,7 @@ class CyberArkClient:
         data = await self.post("/api/Users", json=body, retry_safe=False)
         return data if isinstance(data, dict) else {}
 
-    async def update_user(self, user_id: str, body: dict) -> dict:
+    async def update_user(self, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """PUT /api/Users/{id} — editar un usuario existente. Idempotente."""
         data = await self.put(f"/api/Users/{user_id}", json=body)
         return data if isinstance(data, dict) else {}
@@ -1043,20 +1065,20 @@ class CyberArkClient:
         """DELETE /api/Users/{id}."""
         await self.delete(f"/api/Users/{user_id}")
 
-    async def get_group(self, group_id: str) -> dict:
+    async def get_group(self, group_id: str) -> dict[str, Any]:
         """GET /API/UserGroups/{id} — objeto completo del grupo (incluye
         `members`, a diferencia de `user_group_members`, que sólo lo
         normaliza)."""
         data = await self.get(f"/API/UserGroups/{group_id}")
         return data if isinstance(data, dict) else {}
 
-    async def create_group(self, body: dict) -> dict:
+    async def create_group(self, body: dict[str, Any]) -> dict[str, Any]:
         """POST /API/UserGroups — alta de grupo. NO idempotente -> sin
         reintento."""
         data = await self.post("/API/UserGroups", json=body, retry_safe=False)
         return data if isinstance(data, dict) else {}
 
-    async def update_group(self, group_id: str, body: dict) -> dict:
+    async def update_group(self, group_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """PUT /API/UserGroups/{id} — sólo renombra (`GroupName` es el único
         campo que "Update Group" acepta). Idempotente."""
         data = await self.put(f"/API/UserGroups/{group_id}", json=body)
@@ -1066,7 +1088,7 @@ class CyberArkClient:
         """DELETE /API/UserGroups/{id}."""
         await self.delete(f"/API/UserGroups/{group_id}")
 
-    async def add_group_member(self, group_id: str, body: dict) -> dict:
+    async def add_group_member(self, group_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST /API/UserGroups/{id}/Members — agrega un miembro. NO
         idempotente (un 2º POST del mismo miembro falla) -> sin reintento."""
         data = await self.post(f"/API/UserGroups/{group_id}/Members", json=body, retry_safe=False)
@@ -1075,9 +1097,9 @@ class CyberArkClient:
     async def remove_group_member(self, group_id: str, member: str) -> None:
         """DELETE /API/UserGroups/{id}/members/{member}. `member` se
         codifica (mismo motivo que `remove_safe_member`)."""
-        await self.delete(f"/API/UserGroups/{group_id}/members/{quote(member, safe='')}")
+        await self.delete(f"/API/UserGroups/{group_id}/members/{member_path_segment(member)}")
 
-    async def redrock_query(self, script: str) -> list[dict]:
+    async def redrock_query(self, script: str) -> list[dict[str, Any]]:
         """Consulta la API Redrock de Identity (`POST {identity}/Redrock/query`).
         Devuelve las filas (`Result.Results[].Row`). Sólo lecturas (SELECT)."""
         idurl = getattr(self._auth, "identity_tenant_url", None)
@@ -1095,7 +1117,7 @@ class CyberArkClient:
         results = (data.get("Result") or {}).get("Results") or []
         return [r["Row"] for r in results if isinstance(r, dict) and isinstance(r.get("Row"), dict)]
 
-    async def get_identity_users_full(self, page_size: int = 200) -> list[dict]:
+    async def get_identity_users_full(self, page_size: int = 200) -> list[dict[str, Any]]:
         """Todos los usuarios de Identity (tabla `Users` vía Redrock), con
         LastLogin/Status/Source — más campos que `GET /identity-users`
         (`app/api/identity.py`, sólo ID/Username/DisplayName/Email/Status),
@@ -1105,7 +1127,7 @@ class CyberArkClient:
         devuelve un subconjunto acotado por algún tope por defecto
         (confirmado contra un tenant real: sólo 75 de 185 usuarios sin la
         paginación)."""
-        rows: list[dict] = []
+        rows: list[dict[str, Any]] = []
         offset = 0
         while True:
             script = (
@@ -1128,7 +1150,7 @@ class CyberArkClient:
             raise CyberArkError("el tenant no tiene Identity configurado")
         return idurl.rstrip("/")
 
-    async def identity_get_user_info(self, user_id: str) -> dict:
+    async def identity_get_user_info(self, user_id: str) -> dict[str, Any]:
         """POST {identity}/UserMgmt/GetUserInfo?ID=<uuid> — atributos
         completos de un usuario de Identity. La doc de CyberArk la marca
         como "high CPU intensive": sólo se llama para el detalle de un
@@ -1146,7 +1168,7 @@ class CyberArkClient:
             raise CyberArkError(f"Identity GetUserInfo: {msg}")
         return data.get("Result") or {}
 
-    async def identity_find_user(self, username: str) -> dict | None:
+    async def identity_find_user(self, username: str) -> dict[str, Any] | None:
         """Un usuario de Identity por username exacto (sin distinguir
         mayúsculas), vía Redrock. `username` se sanea antes de entrar al SQL
         (Redrock no tiene binds). `None` si no existe."""
@@ -1158,6 +1180,36 @@ class CyberArkClient:
             f"WHERE Username = '{term}' COLLATE NOCASE LIMIT 1"
         )
         return rows[0] if rows else None
+
+    async def identity_find_installer_user(self) -> dict[str, Any] | None:
+        """El usuario `installeruser@cyberark.cloud.<id>` del tenant (el usuario
+        local del Vault que acepta el puerto 1858), vía Redrock. `None` si no
+        existe o si hay más de uno (no se adivina cuál)."""
+        rows = await self.redrock_query(
+            "SELECT ID, Username FROM User "
+            "WHERE Username LIKE 'installeruser@%' COLLATE NOCASE LIMIT 2"
+        )
+        return rows[0] if len(rows) == 1 else None
+
+    async def identity_reset_user_password(self, user_id: str, new_password: str) -> None:
+        """POST {identity}/UserMgmt/ResetUserPassword {ID, newPassword} -- misma
+        llamada que `Reset-InstallerUser.ps1` de CyberArk. Requiere el derecho
+        administrativo User Management en el service user. No es idempotente
+        (cambia la contraseña), así que nunca se reintenta. La contraseña no se
+        incluye en ningún mensaje de error."""
+        data = await self._request(
+            "POST",
+            f"{self._identity_url()}/UserMgmt/ResetUserPassword",
+            json={"ID": user_id, "newPassword": new_password},
+            retry_safe=False,
+        )
+        if not isinstance(data, dict) or data.get("success") is not True:
+            msg = (
+                (data or {}).get("Message") if isinstance(data, dict) else None
+            ) or "ResetUserPassword falló"
+            raise CyberArkError(
+                f"Identity ResetUserPassword: {str(msg).replace(new_password, '***')}"
+            )
 
     async def identity_user_roles(self, user_id: str) -> list[str]:
         """Nombres de los roles de Identity de un usuario —
@@ -1189,7 +1241,7 @@ class CyberArkClient:
                     names.append(str(name))
         return names
 
-    async def identity_role_members(self, role_id: str) -> list[dict]:
+    async def identity_role_members(self, role_id: str) -> list[dict[str, Any]]:
         """Miembros de un rol de Identity —
         `POST {identity}/Roles/GetRoleMembers?name=<id del rol>` (el
         parámetro se llama `name` pero recibe el ID). Filas en
@@ -1267,7 +1319,9 @@ class CyberArkClient:
             msg = data.get("Message") or data.get("Exception") or "SetCloudLock falló"
             raise CyberArkError(f"Identity SetCloudLock: {msg}")
 
-    async def create_identity_role(self, name: str, description: str | None = None) -> dict:
+    async def create_identity_role(
+        self, name: str, description: str | None = None
+    ) -> dict[str, Any]:
         """POST {identity}/Roles/StoreRole — crea un rol de Identity VACÍO
         (sin miembros ni permisos administrativos, fuera de alcance de este
         corte, ver `docs/specs/done/identity-roles-crud.md`). Endpoint/body
@@ -1289,7 +1343,7 @@ class CyberArkClient:
         result = data.get("Result") or {}
         return {"id": result.get("_RowKey"), "name": name}
 
-    async def list_user_groups(self) -> list:
+    async def list_user_groups(self) -> list[Any]:
         """Grupos del Vault y de directorio (Get User Groups). Mismo permiso
         'Audit users' que /API/Users; responde sin paginar."""
         data = await self.get("/API/UserGroups")
@@ -1298,12 +1352,12 @@ class CyberArkClient:
             return rows if isinstance(rows, list) else []
         return data if isinstance(data, list) else []
 
-    async def user_group_members(self, group_id: str) -> list[dict]:
+    async def user_group_members(self, group_id: str) -> list[dict[str, Any]]:
         """Miembros de un grupo puntual (Get User Group). Normaliza el array
         `members` a {memberId, memberName, memberType}."""
         data = await self.get(f"/API/UserGroups/{group_id}")
         raw = data.get("members", []) if isinstance(data, dict) else []
-        members: list[dict] = []
+        members: list[dict[str, Any]] = []
         for m in raw:
             if not isinstance(m, dict):
                 continue
@@ -1328,7 +1382,7 @@ class CyberArkClient:
         en/content/discovery/discovery-discoveredaccountsservice-*.htm`,
         ej. `https://<subdomain>.privilegecloud.cyberark.cloud/api/
         discovered-accounts/`), a diferencia de Connector Management/SIA que
-        sí necesitan una URL de tenant aparte -- acá es el mismo `pvwa_url`,
+        sí necesitan una URL de tenant aparte -- aquí es el mismo `pvwa_url`,
         sólo cambia el path."""
         return self._base.removesuffix("/PasswordVault")
 
@@ -1342,7 +1396,7 @@ class CyberArkClient:
         sort: str | None = None,
         filter_: str | None = None,
         extended_details: bool = False,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """GET /api/discovered-accounts/ -- devuelve
         `{"items": [...], "totalCount": N, "nextCursor", "prevCursor"}`.
         Cada item trae `identifiers`/`customProperties` como diccionarios
@@ -1363,7 +1417,7 @@ class CyberArkClient:
 
     async def get_discovered_account(
         self, discovered_account_id: str, *, extended_details: bool = False
-    ) -> dict:
+    ) -> dict[str, Any]:
         params = {"extendedDetails": "true"} if extended_details else None
         data = await self.get(
             f"{self._discovery_url()}/api/discovered-accounts/{discovered_account_id}",
@@ -1371,7 +1425,7 @@ class CyberArkClient:
         )
         return data if isinstance(data, dict) else {}
 
-    async def get_discovered_account_activities(self, discovered_account_id: str) -> list:
+    async def get_discovered_account_activities(self, discovered_account_id: str) -> list[Any]:
         data = await self.get(
             f"{self._discovery_url()}/api/discovered-accounts/{discovered_account_id}/activities"
         )
@@ -1386,11 +1440,11 @@ class CyberArkClient:
         *,
         safe_name: str,
         platform_id: str,
-        additional_properties: dict | None = None,
+        additional_properties: dict[str, Any] | None = None,
         tags: list[str] | None = None,
         secret: str | None = None,
         reset_secret: bool = True,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """POST .../{id}/onboard -- endpoint REAL de Discovery (no el
         workaround de Fase 4 primer corte, que reusaba `account.create` con
         un body que no coincidía). Mueve la cuenta de la lista de
@@ -1442,7 +1496,7 @@ class CyberArkClient:
 
 
 def build_client(
-    tenant: Any, secret: dict, *, max_concurrency: int = 8, token_cache_seconds: int = 0
+    tenant: Any, secret: dict[str, Any], *, max_concurrency: int = 8, token_cache_seconds: int = 0
 ) -> CyberArkClient:
     """
     tenant: instancia de app.models.Tenant

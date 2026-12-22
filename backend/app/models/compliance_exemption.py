@@ -13,13 +13,13 @@ class ComplianceExemption(Base):
     deshabilitada a pedido del cliente, para siempre (ej. cuentas root sólo
     custodiadas, sin uso), que no deben restar del % de Compliance aunque
     estén "vencidas" contra la política de su plataforma. CyberArk no
-    registra el motivo de esa desactivación, así que la excepción vive acá,
+    registra el motivo de esa desactivación, así que la excepción vive aquí,
     con motivo obligatorio y auditada (`compliance.exemption.create`/
     `.delete`) — nunca se excluye una cuenta en silencio.
 
     Sólo excepciones ACTIVAS: al sacarla se borra la fila de verdad, el
     historial de quién la creó/sacó y cuándo queda en `audit_log`
-    (append-only, hash encadenado), no hace falta duplicarlo acá.
+    (append-only, hash encadenado), no hace falta duplicarlo aquí.
     """
 
     __tablename__ = "compliance_exemptions"

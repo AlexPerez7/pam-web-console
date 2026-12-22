@@ -119,7 +119,12 @@ export function PlatformImportDialog({ tenant }: { tenant: string }) {
               </label>
 
               {!preview && (
-                <Button size="sm" className="self-start" disabled={!file || loading} onClick={doPreview}>
+                <Button
+                  size="sm"
+                  className="self-stretch max-md:h-11 md:self-start"
+                  disabled={!file || loading}
+                  onClick={doPreview}
+                >
                   {loading && <Loader2 className="size-3.5 animate-spin" />}
                   Previsualizar
                 </Button>
@@ -145,7 +150,7 @@ export function PlatformImportDialog({ tenant }: { tenant: string }) {
                   </label>
                   <Button
                     size="sm"
-                    className="self-start"
+                    className="self-stretch max-md:h-11 md:self-start"
                     disabled={reason.trim().length < MIN_REASON || loading}
                     onClick={confirm}
                   >

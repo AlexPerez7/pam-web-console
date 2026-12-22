@@ -23,20 +23,22 @@ KNOWN_SOURCE_DS_CODES = {
 }
 
 
-def source_label(iu: dict) -> str | None:
+def source_label(iu: dict[str, Any]) -> str | None:
     """Fuente/directorio de un usuario de Identity (`SELECT ...
     SourceDs, SourceDsLocalized, SourceDsType FROM Users`) -- prioriza
     `SourceDsLocalized`, cae a `KNOWN_SOURCE_DS_CODES[SourceDs]`, después al
     código crudo de `SourceDs`, y por último a `SourceDsType`."""
-    localized = iu.get("SourceDsLocalized")
-    raw_code = iu.get("SourceDs") or ""
+    # Campos de texto de Redrock; el resto de la fila contiene tipos mixtos.
+    localized: str | None = iu.get("SourceDsLocalized")
+    raw_code: str = iu.get("SourceDs") or ""
+    source_type: str | None = iu.get("SourceDsType")
     if localized and localized != "Unknown":
         return localized
     if raw_code in KNOWN_SOURCE_DS_CODES:
         return KNOWN_SOURCE_DS_CODES[raw_code]
     if raw_code:
         return raw_code
-    return iu.get("SourceDsType") or None
+    return source_type or None
 
 
 def parse_redrock_epoch(value: Any) -> int | None:

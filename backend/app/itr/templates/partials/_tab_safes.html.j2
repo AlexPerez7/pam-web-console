@@ -5,8 +5,8 @@
           <div class="label">Safes visibles</div>
         </div>
         <div class="kpi-hero">
-          <div class="value crit">{{ safes_analysis.no_cpm_count }}</div>
-          <div class="label">Sin CPM asignado</div>
+          <div class="value {{ 'crit' if safes_analysis.no_cpm_with_accounts_count else 'ok' }}">{{ safes_analysis.no_cpm_with_accounts_count }}</div>
+          <div class="label" title="Safes que tienen cuentas y no tienen un CPM asignado: esas cuentas no pueden rotar automáticamente. No incluye Safes vacíos.">Con cuentas y sin CPM</div>
         </div>
         <div class="kpi-hero">
           <div class="value">{{ safes_analysis.empty_count }}</div>
@@ -28,7 +28,7 @@
       </div>
 
       <div class="card">
-        <h2>Safe Members por tipo</h2>
+        <h2>Miembros de Safe por tipo</h2>
         <canvas id="safeMemberTypeChart"></canvas>
       </div>
     </div>
@@ -65,7 +65,7 @@
                 <td>{{ s.name }}</td>
                 <td class="muted">{{ s.description or '-' }}</td>
                 <td class="{{ s.accounts_cls }}">{{ s.accounts }}</td>
-                <td>{{ s.managing_cpm }}</td>
+                <td class="{{ s.cpm_cls }}">{{ s.managing_cpm }}</td>
                 <td class="{{ s.olac_cls }}">{{ s.olac_enabled | si_no }}</td>
                 <td>{{ s.auto_purge | si_no }}</td>
                 <td>{{ s.retention_txt }}</td>
@@ -107,7 +107,7 @@
               <tr>
                 <td>{{ m.safe_name }}</td>
                 <td>{{ m.member_name }}</td>
-                <td>{{ m.member_type }}</td>
+                <td>{{ m.member_type | estado }}</td>
                 <td class="muted">{{ m.expiration }}</td>
                 <td>{{ m.list_accounts | si_no }}</td>
                 <td>{{ m.use_accounts | si_no }}</td>

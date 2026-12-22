@@ -8,7 +8,7 @@ CyberArk. Otro operador (`approver+` efectivo en el tenant, o
 request con el header `X-PAM-Approval-Id`: `run_write` recalcula el plan
 contra el estado actual y sólo ejecuta si coincide con el solicitado.
 
-Ver docs/specs/dual-approval.md.
+Ver docs/specs/done/dual-approval.md.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.core import rbac
+from app.core.rbac import role_meets
 from app.models import ApprovalRequest, Operator, OperatorRole
 
 if TYPE_CHECKING:
@@ -62,7 +63,7 @@ def requires_approval(op: Operator, plan: Plan) -> bool:
         return False
     if plan.confirm_phrase is None:  # sólo Fase 3
         return False
-    return op.role is not OperatorRole.platform_admin
+    return not role_meets(op.role, OperatorRole.platform_admin)
 
 
 def approval_id_from(request: Request) -> str | None:
@@ -70,7 +71,7 @@ def approval_id_from(request: Request) -> str | None:
     return value or None
 
 
-async def _request_body(request: Request) -> dict:
+async def _request_body(request: Request) -> dict[str, Any]:
     try:
         raw = await request.body()
         data = json.loads(raw) if raw else {}
@@ -89,7 +90,7 @@ async def create_request(
     tenant_id: str,
     feature: str,
     target: str,
-    changes: dict,
+    changes: dict[str, Any],
     plan: Plan,
     reason: str,
 ) -> ApprovalRequest:
@@ -134,7 +135,7 @@ async def load_for_execution(
     tenant_id: str,
     feature: str,
     target: str,
-    changes: dict,
+    changes: dict[str, Any],
 ) -> ApprovalRequest:
     """Valida que `approval_id` se pueda aprobar con ESTE request. No mira el
     plan (eso lo hace `check_digest`, después de recalcularlo). Levanta
@@ -181,7 +182,7 @@ def decide(row: ApprovalRequest, status: str, op: Operator, reason: str | None) 
     row.decided_at = now()
 
 
-def to_dict(row: ApprovalRequest, *, include_body: bool = True) -> dict:
+def to_dict(row: ApprovalRequest, *, include_body: bool = True) -> dict[str, Any]:
     d: dict[str, Any] = {
         "id": row.id,
         "tenant_id": row.tenant_id,

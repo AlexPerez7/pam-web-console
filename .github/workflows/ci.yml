@@ -18,6 +18,62 @@ jobs:
             | tar -xz gitleaks
           ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
 
+  images:
+    # Escaneo de CVEs de las imágenes que corre el server (R10). Falla con
+    # HIGH/CRITICAL que ya tengan parche; los sin parche se ignoran para no
+    # bloquear por algo que no se puede arreglar. Excepciones justificadas en
+    # .trivyignore.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pam-backend
+            build: ./backend
+          - name: pam-web
+            build: ./frontend
+          - name: postgres
+            pull: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+            # gosu (Go 1.24.6 del upstream) solo baja de root a postgres al
+            # arrancar el contenedor; no atiende red. Ver docs/security.md R10.
+            skip_files: usr/local/bin/gosu
+          - name: redis
+            pull: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+    steps:
+      - uses: actions/checkout@v7
+      - name: build ${{ matrix.name }}
+        if: matrix.build
+        run: docker build -t scan/${{ matrix.name }}:ci ${{ matrix.build }}
+      - name: pull ${{ matrix.name }}
+        if: matrix.pull
+        run: docker pull ${{ matrix.pull }}
+      - name: trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.build && format('scan/{0}:ci', matrix.name) || matrix.pull }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          exit-code: "1"
+          trivyignores: .trivyignore
+          skip-files: ${{ matrix.skip_files }}
+      # SBOM (CycloneDX) de cada imagen, como artefacto del run (R10). Reusa
+      # la base de CVEs que acaba de bajar el paso anterior.
+      - name: sbom ${{ matrix.name }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.build && format('scan/{0}:ci', matrix.name) || matrix.pull }}
+          scan-type: image
+          format: cyclonedx
+          output: sbom-${{ matrix.name }}.cdx.json
+          skip-setup-trivy: true
+          skip-files: ${{ matrix.skip_files }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom-${{ matrix.name }}.cdx.json
+          retention-days: 90
+
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -38,7 +94,7 @@ jobs:
       - name: mypy
         run: mypy
       - name: pytest
-        run: pytest -m "not contract"
+        run: pytest -m "not contract" --cov=app --cov-fail-under=65
       - name: pip-audit (CVEs de dependencias)
         # Sin ignores desde que starlette pasó a 1.7.0 (2026-10-05): los 5 CVEs
         # que se ignoraban eran de starlette <1.3.1. Ver docs/security.md.

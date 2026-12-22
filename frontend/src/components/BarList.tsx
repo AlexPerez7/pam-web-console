@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { cn } from "@/lib/utils";
 import type { ChartDatum } from "@/lib/types";
 
@@ -13,7 +15,12 @@ interface Props {
   onItemClick?: (label: string) => void;
 }
 
-/** Lista de barras horizontales (look de la maqueta del design system). Sin librería. */
+/** en celular, sin `maxItems`, se muestran estas y un "Ver todas" */
+const MOBILE_ITEMS = 8;
+
+/** Lista de barras horizontales (look de la maqueta del design system). Sin librería.
+ *  En celular la etiqueta va arriba de la barra y completa (sin truncar: no
+ *  hay hover para ver el `title`). */
 export function BarList({
   data,
   color = "var(--color-sky-500)",
@@ -22,11 +29,15 @@ export function BarList({
   maxItems,
   onItemClick,
 }: Props) {
+  const isMobile = useIsMobile();
+  const [expanded, setExpanded] = useState(false);
   if (data.length === 0)
     return <p className="text-sm text-muted-foreground">{emptyLabel}</p>;
 
   const max = Math.max(1, ...data.map((d) => d.value));
-  const shown = maxItems ? data.slice(0, maxItems) : data;
+  const mobileCap = isMobile && !maxItems && !expanded && data.length > MOBILE_ITEMS;
+  const cap = maxItems ?? (mobileCap ? MOBILE_ITEMS : undefined);
+  const shown = cap ? data.slice(0, cap) : data;
   const hidden = data.length - shown.length;
 
   return (
@@ -45,15 +56,20 @@ export function BarList({
               : undefined
           }
           className={cn(
-            "grid items-center gap-2.5",
-            onItemClick && "cursor-pointer rounded-sm hover:bg-muted/60",
+            "grid items-center gap-x-2.5 gap-y-1",
+            onItemClick && "cursor-pointer rounded-sm hover:bg-muted/60 max-md:py-1",
           )}
-          style={{ gridTemplateColumns: `${labelWidth}px 1fr 44px` }}
+          style={{
+            gridTemplateColumns: isMobile ? "minmax(0,1fr) 44px" : `${labelWidth}px 1fr 44px`,
+          }}
         >
-          <span className="truncate text-xs text-foreground" title={d.label}>
+          <span
+            className="break-words text-xs text-foreground md:truncate"
+            title={d.label}
+          >
             {d.label}
           </span>
-          <div className="h-2 overflow-hidden rounded-sm bg-muted">
+          <div className="col-span-2 row-start-2 h-2 overflow-hidden rounded-sm bg-muted md:col-span-1 md:row-start-auto">
             <div
               className="h-full rounded-sm transition-[width] duration-500 ease-out motion-reduce:transition-none"
               style={{
@@ -63,14 +79,23 @@ export function BarList({
               }}
             />
           </div>
-          <span className="text-right text-xs text-muted-foreground">
+          <span className="col-start-2 row-start-1 text-right text-xs text-muted-foreground md:col-start-auto md:row-start-auto">
             {d.value.toLocaleString("es")}
           </span>
         </div>
       ))}
-      {hidden > 0 && (
-        <p className="text-[11px] text-muted-foreground">+{hidden} más</p>
-      )}
+      {hidden > 0 &&
+        (mobileCap ? (
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className="h-11 self-start text-sm font-medium text-sky-600"
+          >
+            Ver todas ({data.length})
+          </button>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">+{hidden} más</p>
+        ))}
     </div>
   );
 }

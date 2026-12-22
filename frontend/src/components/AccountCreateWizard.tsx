@@ -106,7 +106,7 @@ function StepNav({
     4: "",
   };
   return (
-    <nav className="flex w-52 shrink-0 flex-col border-r border-border py-6 pl-6 pr-4">
+    <nav className="hidden w-52 shrink-0 flex-col border-r border-border py-6 pl-6 pr-4 md:flex">
       {([1, 2, 3, 4] as Step[]).map((s) => {
         const done = s < step;
         const current = s === step;
@@ -150,6 +150,73 @@ function StepNav({
           </div>
         );
       })}
+    </nav>
+  );
+}
+
+/** Stepper del celular: en 360 px no entra la columna de 208 px del
+ *  `StepNav`, así que va una fila horizontal arriba del contenido. Misma
+ *  regla: sólo los pasos ya completados son tocables. La selección de los
+ *  pasos hechos se resume abajo (en escritorio va como subtítulo). */
+function StepNavMobile({
+  step,
+  systemType,
+  platformId,
+  safeName,
+  onJump,
+}: {
+  step: Step;
+  systemType: string;
+  platformId: string;
+  safeName: string;
+  onJump: (s: Step) => void;
+}) {
+  const summary = [systemType, platformId, safeName].slice(0, step - 1).filter(Boolean);
+  return (
+    <nav className="border-b border-border px-3 py-2 md:hidden">
+      <ol className="flex">
+        {([1, 2, 3, 4] as Step[]).map((s) => {
+          const done = s < step;
+          const current = s === step;
+          return (
+            <li key={s} className="flex-1">
+              <button
+                type="button"
+                disabled={!done}
+                onClick={() => done && onJump(s)}
+                aria-current={current ? "step" : undefined}
+                className="flex min-h-11 w-full flex-col items-center justify-center gap-0.5"
+              >
+                <span
+                  className={cn(
+                    "flex size-6 items-center justify-center rounded-full border text-xs font-semibold",
+                    current
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : done
+                        ? "border-primary text-primary"
+                        : "border-border text-muted-foreground",
+                  )}
+                >
+                  {s}
+                </span>
+                <span
+                  className={cn(
+                    "text-[11px] leading-tight",
+                    current ? "font-medium text-navy-900" : "text-muted-foreground",
+                  )}
+                >
+                  {STEP_LABELS[s]}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      {summary.length > 0 && (
+        <p className="truncate pt-1 text-center text-xs text-muted-foreground">
+          {summary.join(" · ")}
+        </p>
+      )}
     </nav>
   );
 }
@@ -342,19 +409,27 @@ export function AccountCreateWizard({
 
       <Sheet open={open} onOpenChange={(o) => !o && reset()}>
         <SheetContent
-          className="flex w-full flex-col gap-0 p-0"
-          // Llega hasta el borde del sidebar navy (`w-56` = 14rem en
-          // App.tsx), no un ancho fijo chico -- pedido de Alex comparando
-          // contra el Add Account real del PVWA, que también va de borde a
-          // borde. Tope de 80rem para no estirar el formulario a lo
-          // ridículo en monitores ultra anchos.
-          style={{ maxWidth: "min(calc(100vw - 14rem), 80rem)" }}
+          // En escritorio llega hasta el borde del sidebar navy (`w-56` =
+          // 14rem en App.tsx), no un ancho fijo chico -- pedido de Alex
+          // comparando contra el Add Account real del PVWA, que también va
+          // de borde a borde. Tope de 80rem para no estirar el formulario a
+          // lo ridículo en monitores ultra anchos. En celular no hay
+          // sidebar: pantalla completa (restar los 14rem dejaba ~140 px).
+          className="flex w-full max-w-full flex-col gap-0 p-0 md:max-w-[min(calc(100vw-14rem),80rem)]"
         >
           <SheetTitle className="sr-only">Crear cuenta</SheetTitle>
 
-          <div className="sticky top-0 z-10 border-b border-border bg-card px-6 py-4">
+          <div className="sticky top-0 z-10 border-b border-border bg-card px-4 py-3 pr-12 md:px-6 md:py-4">
             <h1 className="text-lg font-bold text-navy-900">Crear cuenta</h1>
           </div>
+
+          <StepNavMobile
+            step={step}
+            systemType={systemType}
+            platformId={platformId}
+            safeName={safeName}
+            onJump={setStep}
+          />
 
           <div className="flex flex-1 overflow-hidden">
             <StepNav
@@ -367,7 +442,7 @@ export function AccountCreateWizard({
             {/* el panel llega hasta el sidebar, pero el contenido se queda
                 en un ancho legible -- mismo criterio visual que el Add
                 Account real: la página es ancha, el formulario no. */}
-            <div className="flex-1 overflow-y-auto px-6 py-6">
+            <div className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6">
               <div className="max-w-2xl">
                 {step === 1 && (
                   <div className="flex animate-in flex-col gap-2 fade-in-0 duration-150">
@@ -378,7 +453,7 @@ export function AccountCreateWizard({
                         Cargando plataformas del tenant…
                       </div>
                     )}
-                    <div className="grid grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
                       {systemTypes.map((s) => {
                         const Icon = systemTypeIcon(s);
                         return (
@@ -426,7 +501,7 @@ export function AccountCreateWizard({
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                       <Input
                         autoFocus
-                        className="h-9 pl-8 text-sm"
+                        className="h-10 pl-8 text-sm md:h-9"
                         placeholder="Buscar plataforma…"
                         value={platformSearch}
                         onChange={(e) => setPlatformSearch(e.target.value)}
@@ -440,7 +515,7 @@ export function AccountCreateWizard({
                               setPlatformId(p.general?.id ?? "");
                               setStep(3);
                             }}
-                            className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-muted"
+                            className="flex w-full flex-col items-start px-3 py-3 text-left text-sm hover:bg-muted md:py-2"
                           >
                             <span className="font-medium">{p.general?.name ?? p.general?.id}</span>
                             <span className="text-xs text-muted-foreground">{p.general?.id}</span>
@@ -461,7 +536,7 @@ export function AccountCreateWizard({
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                       <Input
                         autoFocus
-                        className="h-9 pl-8 text-sm"
+                        className="h-10 pl-8 text-sm md:h-9"
                         placeholder="Buscar safe…"
                         value={safeSearch}
                         onChange={(e) => setSafeSearch(e.target.value)}
@@ -476,7 +551,7 @@ export function AccountCreateWizard({
                               seedSuggestedProps();
                               setStep(4);
                             }}
-                            className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                            className="block w-full break-all px-3 py-3 text-left text-sm hover:bg-muted md:py-2"
                           >
                             {n}
                           </button>
@@ -494,11 +569,11 @@ export function AccountCreateWizard({
                     <p className="text-xs text-muted-foreground">
                       {systemType} · {platformId} · safe {safeName}
                     </p>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="text-xs text-muted-foreground">
                         Address *
                         <Input
-                          className="mt-1 h-8 text-sm"
+                          className="mt-1 h-10 text-sm md:h-8"
                           value={address}
                           onChange={(e) => setAddress(e.target.value)}
                         />
@@ -506,18 +581,18 @@ export function AccountCreateWizard({
                       <label className="text-xs text-muted-foreground">
                         User Name *
                         <Input
-                          className="mt-1 h-8 text-sm"
+                          className="mt-1 h-10 text-sm md:h-8"
                           value={userName}
                           onChange={(e) => setUserName(e.target.value)}
                         />
                       </label>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="text-xs text-muted-foreground">
                         Password (opcional)
                         <Input
                           type="password"
-                          className="mt-1 h-8 text-sm"
+                          className="mt-1 h-10 text-sm md:h-8"
                           value={secret}
                           onChange={(e) => setSecret(e.target.value)}
                         />
@@ -526,7 +601,7 @@ export function AccountCreateWizard({
                         Confirm Password
                         <Input
                           type="password"
-                          className="mt-1 h-8 text-sm"
+                          className="mt-1 h-10 text-sm md:h-8"
                           value={confirmSecret}
                           onChange={(e) => setConfirmSecret(e.target.value)}
                         />
@@ -550,7 +625,7 @@ export function AccountCreateWizard({
                       <label className="text-xs text-muted-foreground">
                         Account Name
                         <Input
-                          className="mt-1 h-8 text-sm"
+                          className="mt-1 h-10 text-sm md:h-8"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                         />
@@ -569,7 +644,7 @@ export function AccountCreateWizard({
                               key={s}
                               type="button"
                               onClick={() => addPropertyRow(s)}
-                              className="rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:border-primary hover:text-foreground"
+                              className="rounded-full border border-dashed border-border px-3 py-1.5 text-xs md:px-2.5 md:py-0.5 text-muted-foreground hover:border-primary hover:text-foreground"
                             >
                               + {s}
                             </button>
@@ -577,24 +652,33 @@ export function AccountCreateWizard({
                       </div>
                       <div className="flex flex-col gap-2">
                         {customProps.map((row) => (
-                          <div key={row.id} className="flex items-center gap-2">
-                            <Input
-                              className="h-8 flex-1 text-sm"
-                              placeholder="Nombre (ej. Log On To)"
-                              value={row.key}
-                              onChange={(e) => updatePropertyRow(row.id, { key: e.target.value })}
-                            />
-                            <Input
-                              className="h-8 flex-1 text-sm"
-                              placeholder="Valor"
-                              value={row.value}
-                              onChange={(e) => updatePropertyRow(row.id, { value: e.target.value })}
-                            />
+                          // en celular nombre y valor van uno sobre otro (lado
+                          // a lado quedaban de ~130 px cada uno)
+                          <div
+                            key={row.id}
+                            className="flex items-start gap-2 rounded-md border border-border p-2 sm:items-center sm:border-0 sm:p-0"
+                          >
+                            <div className="flex flex-1 flex-col gap-2 sm:flex-row">
+                              <Input
+                                className="h-10 flex-1 text-sm md:h-8"
+                                placeholder="Nombre (ej. Log On To)"
+                                aria-label="Nombre de la propiedad"
+                                value={row.key}
+                                onChange={(e) => updatePropertyRow(row.id, { key: e.target.value })}
+                              />
+                              <Input
+                                className="h-10 flex-1 text-sm md:h-8"
+                                placeholder="Valor"
+                                aria-label={row.key ? `Valor de ${row.key}` : "Valor de la propiedad"}
+                                value={row.value}
+                                onChange={(e) => updatePropertyRow(row.id, { value: e.target.value })}
+                              />
+                            </div>
                             <button
                               type="button"
                               onClick={() => removePropertyRow(row.id)}
                               aria-label="Quitar propiedad"
-                              className="shrink-0 text-muted-foreground hover:text-destructive"
+                              className="flex shrink-0 items-center justify-center text-muted-foreground hover:text-destructive max-md:size-11"
                             >
                               <X className="size-4" />
                             </button>
@@ -653,7 +737,7 @@ export function AccountCreateWizard({
                         <label className="mt-2 block text-xs text-muted-foreground">
                           Motivo (obligatorio al deshabilitar la gestión automática) *
                           <Input
-                            className="mt-1 h-8 text-sm"
+                            className="mt-1 h-10 text-sm md:h-8"
                             value={manualReason}
                             onChange={(e) => setManualReason(e.target.value)}
                           />
@@ -662,7 +746,12 @@ export function AccountCreateWizard({
                     </div>
 
                     <div className="flex justify-end gap-2">
-                      <Button size="sm" disabled={!canPreview} onClick={preview}>
+                      <Button
+                        size="sm"
+                        className="max-md:h-11 max-md:w-full"
+                        disabled={!canPreview}
+                        onClick={preview}
+                      >
                         Previsualizar
                       </Button>
                     </div>

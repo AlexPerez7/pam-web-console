@@ -14,9 +14,10 @@ function PoolsView({ tenant }: { tenant: string }) {
   });
 
   const cols: Column<ConnectorPoolRow>[] = [
-    { key: "name", header: "Pool", render: (r) => dash(r.name), sortValue: (r) => r.name },
+    { key: "name", mobile: "title", header: "Pool", render: (r) => dash(r.name), sortValue: (r) => r.name },
     {
       key: "description",
+      mobile: "subtitle",
       header: "Descripción",
       width: 320,
       render: (r) => dash(r.description),
@@ -24,6 +25,7 @@ function PoolsView({ tenant }: { tenant: string }) {
     },
     {
       key: "count",
+      mobile: "meta",
       header: "Conectores",
       align: "right",
       render: (r) => <Badge variant="info">{r.connectorCount}</Badge>,
@@ -31,6 +33,7 @@ function PoolsView({ tenant }: { tenant: string }) {
     },
     {
       key: "hosts",
+      mobile: "meta",
       header: "Hosts",
       render: (r) => dash(r.connectors.map((c) => c.hostname).join(", ")),
     },

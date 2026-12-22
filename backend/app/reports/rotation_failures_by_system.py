@@ -65,7 +65,7 @@ COLUMNS = [
 ]
 
 
-def platform_system_types(platforms: list[dict]) -> dict[str, str]:
+def platform_system_types(platforms: list[dict[str, Any]]) -> dict[str, str]:
     """`platform_id -> systemType` (vacío -> "Sin clasificar")."""
     out: dict[str, str] = {}
     for p in platforms:
@@ -77,11 +77,11 @@ def platform_system_types(platforms: list[dict]) -> dict[str, str]:
 
 
 def compute_by_system(
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     *,
     system_types: dict[str, str],
     platform_days: dict[str, int],
-    cpm_disabled_ids: set,
+    cpm_disabled_ids: set[Any],
     default_stale_days: int,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Filas de las cuentas con problemas (con `systemType`) + meta con el

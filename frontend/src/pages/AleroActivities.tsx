@@ -24,6 +24,7 @@ const WINDOWS = [
 const cols: Column<AleroActivityRow>[] = [
   {
     key: "time",
+    mobile: "meta",
     header: "Fecha y hora",
     width: 160,
     render: (r) => <span title={fmtDateTime(r.time)}>{relTime(r.time)}</span>,
@@ -31,6 +32,7 @@ const cols: Column<AleroActivityRow>[] = [
   },
   {
     key: "actor",
+    mobile: "subtitle",
     header: "Quién",
     render: (r) => (
       <span>
@@ -42,12 +44,14 @@ const cols: Column<AleroActivityRow>[] = [
   },
   {
     key: "label",
+    mobile: "title",
     header: "Actividad",
     render: (r) => dash(r.label),
     sortValue: (r) => r.label,
   },
   {
     key: "detail",
+    mobile: "meta",
     header: "Detalle",
     width: 280,
     render: (r) => dash(r.detail),
@@ -55,6 +59,7 @@ const cols: Column<AleroActivityRow>[] = [
   },
   {
     key: "sourceIp",
+    mobile: "meta",
     header: "IP de origen",
     render: (r) => dash(r.sourceIp),
     sortValue: (r) => r.sourceIp,

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import types
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
+import pytest
 import pytest_asyncio
 from arq.jobs import JobStatus
 from fastapi import FastAPI
@@ -72,6 +74,32 @@ def test_compute_account_inventory():
     )
     assert rows[0]["autoManaged"] is True
     assert rows[0]["lastVerified"] == 1700000000
+
+
+def test_inventario_filtra_por_fecha_de_creacion_y_agrupa_por_mes():
+    from datetime import date
+
+    from app.reports.account_inventory import _parse_day, filter_created_between
+
+    def ts(y, m, d):
+        return int(datetime(y, m, d, 12, tzinfo=UTC).timestamp())
+
+    accounts = [
+        {"id": "dic", "createdTime": ts(2025, 12, 31)},
+        {"id": "oct", "createdTime": ts(2026, 10, 31)},
+        {"id": "ene", "createdTime": ts(2026, 1, 1)},
+        {"id": "nov", "createdTime": ts(2026, 11, 1)},
+        {"id": "sin"},
+    ]
+    rows = compute_account_inventory(accounts)
+    assert {r["id"]: r["createdMonth"] for r in rows}["oct"] == "2026-10"
+
+    out = filter_created_between(rows, date(2026, 1, 1), date(2026, 10, 31))
+    assert [r["id"] for r in out] == ["ene", "oct"]  # ordenadas, límites inclusive
+    assert filter_created_between(rows, None, None) == rows
+    assert _parse_day("", "x") is None
+    with pytest.raises(ValueError):
+        _parse_day("01/01/2026", "x")
 
 
 def test_compute_account_inventory_full():
@@ -359,7 +387,7 @@ async def env(session, monkeypatch):
     import app.api.reports as reports_mod
 
     @asynccontextmanager
-    async def fake_tc(tenant_id, sess):
+    async def fake_tc(tenant_id, sess, *, access="read"):
         yield (None, FakeClient())
 
     monkeypatch.setattr(reports_mod, "tenant_client", fake_tc)
@@ -384,9 +412,13 @@ async def env(session, monkeypatch):
         )
     )
     op = Operator(username="v", password_hash=security.hash_password("x"), role=OperatorRole.viewer)
-    session.add(op)
+    op_rw = Operator(
+        username="rw", password_hash=security.hash_password("x"), role=OperatorRole.operator
+    )
+    session.add_all([op, op_rw])
     await session.flush()
     session.add(RoleAssignment(operator_id=op.id, tenant_id="lab", role=OperatorRole.viewer))
+    session.add(RoleAssignment(operator_id=op_rw.id, tenant_id="lab", role=OperatorRole.operator))
     await session.flush()
 
     app = FastAPI()
@@ -398,7 +430,13 @@ async def env(session, monkeypatch):
 
     app.dependency_overrides[get_session] = _get_session
     app.dependency_overrides[current_operator] = lambda: op
-    return TestClient(app)
+    client = TestClient(app)
+    client.operator_rw = op_rw  # para los tests que exigen `operator+` (run-job)
+    return client
+
+
+def _como_operator(env) -> None:
+    env.app.dependency_overrides[current_operator] = lambda: env.operator_rw
 
 
 def test_catalog(env):
@@ -476,6 +514,40 @@ def test_export_xlsx_desde_el_resultado_del_job(env, monkeypatch):
     assert r.content[:2] == b"PK"  # un .xlsx es un zip
 
 
+def test_account_inventory_xlsx_fechas_reales_en_hora_local():
+    import io
+    from datetime import datetime
+
+    from openpyxl import load_workbook
+
+    from app.reports.account_inventory import report
+    from app.reports.xlsx import build_account_inventory_xlsx
+
+    assert "xlsx" in report.formats
+    data = {
+        "columns": [
+            {"key": "name", "label": "Nombre", "kind": "text"},
+            {"key": "createdTime", "label": "Creada", "kind": "date"},
+            {"key": "lastReconciled", "label": "Última reconciliación", "kind": "date"},
+        ],
+        # epoch en segundos y ISO 8601: CyberArk devuelve ambos según el campo
+        "rows": [
+            {
+                "name": "a",
+                "createdTime": 1759258606,
+                "lastReconciled": "2025-09-30T18:56:46+00:00",
+            },
+            {"name": "b", "createdTime": None, "lastReconciled": ""},
+        ],
+        "meta": {},
+    }
+    ws = load_workbook(io.BytesIO(build_account_inventory_xlsx(data, "Globex"))).active
+    assert isinstance(ws["B2"].value, datetime)
+    assert isinstance(ws["C2"].value, datetime)  # no queda como texto ISO
+    assert ws["B2"].value == ws["C2"].value  # mismo instante, misma zona
+    assert ws["B3"].value is None and ws["C3"].value is None
+
+
 # --- Batch 4: reportes "heavy" (jobs ARQ) ------------------------------ #
 class FakeEnqueuedJob:
     job_id = "job-123"
@@ -502,11 +574,13 @@ class FakeArqJob:
 
 
 def test_run_job_reporte_no_heavy_422(env):
+    _como_operator(env)
     r = env.post("/tenants/lab/reports/safe-duplicates/run-job")
     assert r.status_code == 422
 
 
 def test_run_job_reporte_desconocido_404(env):
+    _como_operator(env)
     assert env.post("/tenants/lab/reports/no-existe/run-job").status_code == 404
 
 
@@ -517,9 +591,27 @@ def test_run_job_heavy_ok(env, monkeypatch):
         return FakePool()
 
     monkeypatch.setattr(reports_mod, "get_arq_pool", fake_pool)
+    _como_operator(env)
     r = env.post("/tenants/lab/reports/target-inactivity/run-job")
     assert r.status_code == 200
     assert r.json() == {"job_id": "job-123"}
+
+
+def test_run_job_viewer_recibe_403_y_no_encola(env, monkeypatch):
+    # Encolar un reporte pesado gasta la cuota compartida del tenant: sube a
+    # `operator+` (pentest 2026-10-21). El viewer sigue pudiendo leer resultados.
+    import app.api.reports as reports_mod
+
+    llamadas = []
+
+    async def fake_pool():
+        llamadas.append(1)
+        return FakePool()
+
+    monkeypatch.setattr(reports_mod, "get_arq_pool", fake_pool)
+    r = env.post("/tenants/lab/reports/target-inactivity/run-job")
+    assert r.status_code == 403
+    assert llamadas == []
 
 
 def test_get_heavy_report_sin_cache_501(env):

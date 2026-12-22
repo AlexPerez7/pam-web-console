@@ -47,7 +47,7 @@ def match_memberships(
     username: str,
     roles: list[str],
     groups: list[str],
-    members_by_safe: dict[str, list[dict]],
+    members_by_safe: dict[str, list[dict[str, Any]]],
 ) -> dict[str, dict[str, Any]]:
     """`safe -> {"via": [...], perms...}` para los safes donde el usuario es
     miembro directo o lo es alguno de sus roles/grupos. Si llega por varias
@@ -81,13 +81,13 @@ def match_memberships(
 
 def compute_user_access(
     memberships: dict[str, dict[str, Any]],
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     username: str = "",
 ) -> list[dict[str, Any]]:
     """Una fila por cuenta de cada safe asignado; un safe sin cuentas sale
     igual, con las columnas de la cuenta vacías. Cada fila repite el usuario
     consultado, para que el CSV exportado diga de quién son los accesos."""
-    by_safe: dict[str, list[dict]] = {}
+    by_safe: dict[str, list[dict[str, Any]]] = {}
     for a in accounts:
         by_safe.setdefault(_lower(a.get("safeName")), []).append(a)
 
@@ -122,7 +122,7 @@ def compute_user_access(
     return rows
 
 
-def vault_groups_of(username: str, vault_users: list[dict]) -> list[str]:
+def vault_groups_of(username: str, vault_users: list[dict[str, Any]]) -> list[str]:
     """Grupos del Vault del usuario (`groupsMembership` de `/API/Users`)."""
     user = _lower(username)
     for vu in vault_users:
@@ -135,9 +135,10 @@ def vault_groups_of(username: str, vault_users: list[dict]) -> list[str]:
     return []
 
 
-async def _identity_roles(client: CyberArkClient, username: str) -> tuple[list[str], str | None]:
+async def identity_roles_of(client: CyberArkClient, username: str) -> tuple[list[str], str | None]:
     """Roles de Identity del usuario + un aviso si no se pudieron resolver
-    (el reporte sigue con la membresía directa y los grupos)."""
+    (el reporte sigue con la membresía directa y los grupos). También lo usa
+    `safe.member.copy` para listar las membresías heredadas del origen."""
     try:
         user = await client.identity_find_user(username)
         if not user or not user.get("ID"):
@@ -150,21 +151,21 @@ async def _identity_roles(client: CyberArkClient, username: str) -> tuple[list[s
 async def _run(client: CyberArkClient, params: dict[str, Any]) -> ReportResult:
     username = str(params.get("usuario") or "").strip()
 
-    async def _users() -> list[dict]:
+    async def _users() -> list[dict[str, Any]]:
         try:
             return await client.list_users()
         except CyberArkError:
             return []
 
     (roles, roles_warning), vault_users, safes, accounts = await asyncio.gather(
-        _identity_roles(client, username),
+        identity_roles_of(client, username),
         _users(),
         client.list_safes(),
         client.list_accounts(),
     )
     groups = vault_groups_of(username, vault_users)
 
-    async def _members(safe: dict) -> tuple[str, list[dict]]:
+    async def _members(safe: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         sid = safe.get("safeUrlId") or safe.get("safeName") or ""
         name = safe.get("safeName") or sid
         try:
@@ -173,7 +174,7 @@ async def _run(client: CyberArkClient, params: dict[str, Any]) -> ReportResult:
             return name, []
 
     pairs = await asyncio.gather(*(_members(s) for s in safes))
-    members_by_safe: dict[str, list[dict]] = {}
+    members_by_safe: dict[str, list[dict[str, Any]]] = {}
     for name, members in pairs:
         members_by_safe.setdefault(name, []).extend(members)
 

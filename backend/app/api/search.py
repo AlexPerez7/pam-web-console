@@ -13,7 +13,7 @@ segura para escrituras concurrentes.
 from __future__ import annotations
 
 import asyncio
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -43,7 +43,7 @@ _ACTION = {
 }
 
 
-async def _fetch(client: CyberArkClient, resource: str, q: str) -> list:
+async def _fetch(client: CyberArkClient, resource: str, q: str) -> list[Any]:
     if resource == "accounts":
         return await client.list_accounts(search=q)
     if resource == "safes":
@@ -55,7 +55,7 @@ async def _fetch(client: CyberArkClient, resource: str, q: str) -> list:
     return await client.list_users()
 
 
-def _matches(resource: str, item: dict, ql: str) -> bool:
+def _matches(resource: str, item: dict[str, Any], ql: str) -> bool:
     if resource == "safes":
         fields = [item.get("safeName"), item.get("description"), item.get("managingCPM")]
     elif resource == "platforms":
@@ -80,7 +80,7 @@ def _matches(resource: str, item: dict, ql: str) -> bool:
     return any(ql in str(f).lower() for f in fields if f)
 
 
-async def _search_one(tenant: Tenant, resource: str, q: str) -> dict:
+async def _search_one(tenant: Tenant, resource: str, q: str) -> dict[str, Any]:
     """Busca en un tenant. Nunca lanza: {'tenant','rows'} o {'tenant','error'}."""
     max_conc = get_settings().cyberark_max_concurrency
     try:
@@ -118,7 +118,7 @@ async def search(
     q: str = Query(min_length=2, description="término libre"),
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     allowed = await rbac.accessible_tenant_ids(op, session)
     tenants = [
         t
@@ -140,8 +140,8 @@ async def search(
     outcomes = await asyncio.gather(*(_search_one(t, resource, q) for t in tenants))
     action = _ACTION[resource]
 
-    results: list[dict] = []
-    errors: list[dict] = []
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     for o in outcomes:
         t: Tenant = o["tenant"]
         if "error" in o:

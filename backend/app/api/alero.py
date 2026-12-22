@@ -15,6 +15,8 @@ docs/specs/done/alero-vendors.md.
 from __future__ import annotations
 
 import time
+from collections.abc import Awaitable
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +33,7 @@ router = APIRouter(prefix="/tenants/{tenant_id}", tags=["alero"])
 _viewer = require_tenant_access(OperatorRole.viewer)
 
 
-def _vendor_row(v: dict) -> dict:
+def _vendor_row(v: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": v.get("id"),
         "username": v.get("username"),
@@ -47,15 +49,15 @@ def _vendor_row(v: dict) -> dict:
     }
 
 
-async def _run_alero(
+async def _run_alero[T](
     session: AsyncSession,
     op: Operator,
     tenant_id: str,
     action: str,
-    coro,
+    coro: Awaitable[T],
     *,
     target: str | None = None,
-):
+) -> T:
     """Igual que `app.api.inventory._run`, pero para errores de Alero (API
     separada de CyberArk, con su propia jerarquía de excepciones)."""
     try:
@@ -107,7 +109,7 @@ async def alero_vendors(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with alero_client(tenant_id, session) as client:
         rows = await _run_alero(
             session,
@@ -119,12 +121,14 @@ async def alero_vendors(
     return {"tenant": tenant_id, "count": len(rows), "vendors": rows}
 
 
-async def _fetch_vendors(client) -> list[dict]:
+async def _fetch_vendors(client: AleroClient) -> list[dict[str, Any]]:
     rows = await client.list_vendors()
     return [_vendor_row(v) for v in rows]
 
 
-async def _resolve_applications(client: AleroClient, applications: list[dict]) -> list[dict]:
+async def _resolve_applications(
+    client: AleroClient, applications: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """Resuelve `{siteId, applicationId}` crudos a `{site, application}` con
     nombres legibles (`displayName` del site + `name` de la app). Se
     resuelve con `list_sites()` (una vez) + `list_site_applications()` (una
@@ -162,7 +166,9 @@ async def _resolve_applications(client: AleroClient, applications: list[dict]) -
     return resolved
 
 
-def _vendor_detail_row(v: dict, applications: list[dict], last_login_real: int | None) -> dict:
+def _vendor_detail_row(
+    v: dict[str, Any], applications: list[dict[str, Any]], last_login_real: int | None
+) -> dict[str, Any]:
     return {
         "id": v.get("id"),
         "username": v.get("username"),
@@ -198,7 +204,7 @@ def _vendor_detail_row(v: dict, applications: list[dict], last_login_real: int |
         # "Built-in role", "Last offline sync", "Vendor time zone",
         # "Allowed working days/hours" del portal NO están en esta
         # respuesta (se probó GET /v2-edge/vendors/{id} real, no vienen) --
-        # no son un descuido, la API pública no los expone acá.
+        # no son un descuido, la API pública no los expone aquí.
         "emailConfirmedAt": v.get("emailConfirmedAt"),
         "phoneAndEmailAuth": v.get("phoneAndEmailAuth"),
         "invitedVendorsInitialStatus": v.get("invitedVendorsInitialStatus"),
@@ -212,8 +218,8 @@ async def alero_vendor_detail(
     vendor_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: AleroClient) -> dict[str, Any]:
         v = await client.get_vendor_detail(vendor_id)
         applications = await _resolve_applications(client, v.get("applications") or [])
         last_login_real = None
@@ -228,7 +234,7 @@ async def alero_vendor_detail(
     return vendor
 
 
-def _user_row(u: dict) -> dict:
+def _user_row(u: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": u.get("id"),
         "username": u.get("username"),
@@ -245,8 +251,8 @@ async def alero_users(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client) -> list[dict]:
+) -> dict[str, Any]:
+    async def fetch(client: AleroClient) -> list[dict[str, Any]]:
         rows = await client.list_users()
         return [_user_row(u) for u in rows]
 
@@ -255,7 +261,7 @@ async def alero_users(
     return {"tenant": tenant_id, "count": len(rows), "users": rows}
 
 
-def _user_detail_row(u: dict, invited_by_name: str | None) -> dict:
+def _user_detail_row(u: dict[str, Any], invited_by_name: str | None) -> dict[str, Any]:
     return {
         "id": u.get("id"),
         "username": u.get("username"),
@@ -278,8 +284,8 @@ async def alero_user_detail(
     user_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: AleroClient) -> dict[str, Any]:
         u = await client.get_user_detail(user_id)
         # invitedBy en UserResponse es un ID, no un nombre (a diferencia de
         # VendorResponse, que ya trae el nombre completo) -- se resuelve
@@ -302,7 +308,7 @@ async def alero_user_detail(
     return user
 
 
-def _role_row(g: dict) -> dict:
+def _role_row(g: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": g.get("id"),
         "name": g.get("name"),
@@ -317,14 +323,14 @@ async def alero_roles(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """ "Identity roles" del portal de Alero -- roles de CyberArk Identity
     usados para asignar acceso a vendors (`type == "IdaptiveRole"`, ver
     `AleroClient.list_groups`). Los grupos nativos de Alero
     (`ProvisionedByAlero`) quedan afuera, igual que en esa pantalla del
     portal."""
 
-    async def fetch(client) -> list[dict]:
+    async def fetch(client: AleroClient) -> list[dict[str, Any]]:
         rows = await client.list_groups()
         return [_role_row(g) for g in rows if g.get("type") == "IdaptiveRole"]
 
@@ -404,12 +410,12 @@ _DETAIL_FIELDS = (
 )
 
 
-def _activity_row(a: dict) -> dict:
+def _activity_row(a: dict[str, Any]) -> dict[str, Any]:
     activity_type = a.get("activityType")
     data = a.get("activityData") or {}
 
     if activity_type == "OfflineAccessUserViewedPassword":
-        # el par cuenta+safe es lo que de verdad importa acá -- es el
+        # el par cuenta+safe es lo que de verdad importa aquí -- es el
         # evento más sensible del feed para un tenant PAM.
         parts = [p for p in (data.get("accountName"), data.get("safeName")) if p]
         detail = " / ".join(parts) if parts else None
@@ -434,7 +440,7 @@ async def alero_activities(
     hours: int = Query(24, ge=1, le=24 * 90, description="ventana hacia atrás, en horas"),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Feed "Activities" del portal de Alero -- login, altas/bajas de
     usuarios/vendors, cambios de config, etc. Sin filtro de tipo por ahora
     (trae todo el enum, ver `AleroClient.ALL_ACTIVITY_TYPES`); ordenado
@@ -442,7 +448,7 @@ async def alero_activities(
     now_ms = int(time.time() * 1000)
     from_ms = now_ms - hours * 3600_000
 
-    async def fetch(client) -> list[dict]:
+    async def fetch(client: AleroClient) -> list[dict[str, Any]]:
         rows = await client.list_activities(from_time_ms=from_ms, to_time_ms=now_ms)
         rows.sort(key=lambda a: (a.get("activityData") or {}).get("time", 0), reverse=True)
         return [_activity_row(a) for a in rows]

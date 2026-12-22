@@ -95,7 +95,7 @@ async def env(session, monkeypatch):
     )
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         tenant = await sess.get(Tenant, tenant_id)
         yield (tenant, fake)
 

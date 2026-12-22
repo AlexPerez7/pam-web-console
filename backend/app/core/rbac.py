@@ -22,6 +22,7 @@ ROLE_RANK = {
     OperatorRole.approver: 2,
     OperatorRole.tenant_admin: 3,
     OperatorRole.platform_admin: 4,
+    OperatorRole.super_admin: 5,
 }
 
 
@@ -29,12 +30,17 @@ def role_meets(role: OperatorRole, minimum: OperatorRole) -> bool:
     return ROLE_RANK[role] >= ROLE_RANK[minimum]
 
 
+def is_platform_level(op: Operator) -> bool:
+    """`platform_admin` o `super_admin`: acceso global a todos los tenants."""
+    return role_meets(op.role, OperatorRole.platform_admin)
+
+
 async def effective_role(
     op: Operator, tenant_id: str, session: AsyncSession
 ) -> OperatorRole | None:
     """Rol efectivo del operador sobre un tenant, o None si no tiene acceso."""
-    if op.role is OperatorRole.platform_admin:
-        return OperatorRole.platform_admin
+    if is_platform_level(op):
+        return op.role
     rows = (
         await session.execute(
             select(RoleAssignment.tenant_id, RoleAssignment.role).where(
@@ -48,7 +54,7 @@ async def effective_role(
 
 async def accessible_tenant_ids(op: Operator, session: AsyncSession) -> set[str] | None:
     """Ids de tenants que el operador puede ver. None = todos (sin restricción)."""
-    if op.role is OperatorRole.platform_admin:
+    if is_platform_level(op):
         return None
     rows = (
         (
@@ -71,7 +77,7 @@ async def has_role_on_any_tenant(
     tenant (o es `platform_admin`). Para recursos globales de PAM Web Console, no
     scopeados por tenant (ej. base de conocimiento) — mismo criterio que
     `useAnyTenantAdmin()` del frontend, server-side."""
-    if op.role is OperatorRole.platform_admin:
+    if is_platform_level(op):
         return True
     rows = (
         (
@@ -87,7 +93,7 @@ async def has_role_on_any_tenant(
 
 async def audit_tenant_ids(op: Operator, session: AsyncSession) -> set[str] | None:
     """Tenants cuyo audit puede ver (rol efectivo tenant_admin+). None = todos."""
-    if op.role is OperatorRole.platform_admin:
+    if is_platform_level(op):
         return None
     rows = (
         await session.execute(

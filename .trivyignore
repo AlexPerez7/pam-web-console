@@ -1,0 +1,18 @@
+# Excepciones del escaneo de imágenes (job `images` del CI, R10).
+# Una por línea: el CVE con su vencimiento (`exp:AAAA-MM-DD`), y encima el
+# motivo. Pasada la fecha la excepción deja de aplicar y el CI vuelve a
+# fallar: obliga a revisar. Se agrega sólo con una justificación.
+
+# 2026-12-03 (decisión de Alex, docs/security.md "Registro de parches"):
+# `postgres:16-alpine` y `redis:7-alpine` traen paquetes de Alpine con parche
+# publicado, pero el upstream no reconstruye las imágenes oficiales (postgres
+# desde 2026-11-22, redis desde 2026-11-12) y los digests más nuevos tampoco
+# lo corrigen (probado con Trivy el 2026-12-03; el de redis además trae
+# openssl sin parchear, no subir a él). `db` y `redis` no publican puertos
+# (sólo la red `backend` de compose). Se espera un digest reconstruido; si no
+# llegó al vencimiento, decidir de nuevo (excepción o imagen derivada).
+# 2026-12-14: postgres se reconstruyó (2026-12-10) y quedó limpio; se quitaron
+# sus excepciones. Redis sigue sin reconstruirse (2026-11-12): se prorroga
+# sólo busybox / ssl_client hasta el 2026-12-31.
+# busybox / ssl_client (redis)
+CVE-2026-140044 exp:2026-12-31

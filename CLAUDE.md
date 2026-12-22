@@ -93,7 +93,7 @@ cliente de CyberArk y la fuente de las credenciales.
 
 ```bash
 # levantar (dev o demo)
-cp .env.example .env            # completar POSTGRES_PASSWORD y PAM_SECRET_KEY
+cp .env.example .env            # completar las contraseñas y PAM_SECRET_KEY
 docker compose up -d --build
 docker compose exec -it api python manage.py demo-setup     # sólo en modo demo
 

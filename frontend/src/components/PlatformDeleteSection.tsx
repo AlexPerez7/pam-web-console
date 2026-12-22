@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 
 /** Confirmación "Borrar plataforma" del detalle de una plataforma (Fase 3).
  *  Sólo funciona si NINGUNA cuenta la usa — si tiene cuentas, el backend
@@ -34,14 +35,14 @@ export function PlatformDeleteSection({
             funciona si ninguna cuenta la usa — PAM Web Console guarda un backup del paquete de
             exportación de CyberArk antes de borrarla.
           </p>
-          <div className="flex gap-2">
+          <FormActions>
             <Button variant="destructive" size="sm" onClick={() => setDialog({})}>
               Continuar
             </Button>
             <Button variant="ghost" size="sm" onClick={onClose}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 

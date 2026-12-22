@@ -12,7 +12,7 @@
         </div>
         <div class="kpi-hero">
           <div class="value {{ 'crit' if hero_failure_count else 'ok' }}">{{ hero_failure_count }}</div>
-          <div class="label">Cuentas en Failure</div>
+          <div class="label">Cuentas en estado de falla</div>
           <div class="delta {{ 'crit' if hero_failure_count else '' }}">{{ hero_failure_pct }}% del total</div>
         </div>
         <div class="kpi-hero">
@@ -28,9 +28,9 @@
         </div>
         {% endif %}
         <div class="kpi-hero">
-          <div class="value {{ 'crit' if hero_components_down else 'ok' }}">{{ hero_components_connected }}/{{ hero_components_total }}</div>
-          <div class="label">Componentes conectados</div>
-          <div class="delta {{ 'crit' if hero_components_down else '' }}">{{ (hero_components_down ~ ' desconectado(s)') if hero_components_down else 'Todos conectados' }}</div>
+          <div class="value {{ hero_components_cls }}">{{ hero_components_connected }}/{{ hero_components_total }}</div>
+          <div class="label">PSM/CPM conectados</div>
+          <div class="delta {{ '' if hero_components_cls == 'ok' else hero_components_cls }}">{{ hero_components_subtitle }}</div>
         </div>
       </div>
 
@@ -106,7 +106,7 @@
         <div class="table-toolbar">
           <h2 style="border:none; margin:0; padding:0;">Cuentas</h2>
           <div class="table-toolbar-actions">
-            <input type="text" id="overviewAccountsSearch" class="table-search" placeholder="Buscar por usuario, address, plataforma o safe...">
+            <input type="text" id="overviewAccountsSearch" class="table-search" placeholder="Buscar por usuario, dirección, plataforma o safe...">
             <button id="overviewAccountsExportBtn" class="btn-export">Exportar a CSV</button>
           </div>
         </div>
@@ -158,6 +158,12 @@
       {% if licenses_view %}
       <div class="card">
         <h2>Licencias</h2>
+        {% if license_expiry %}
+        <p style="margin: 0 0 10px 0;">
+          Vence el <strong>{{ license_expiry.date }}</strong>
+          &middot; <span class="{{ license_expiry.cls }}">{{ license_expiry.text }}</span>
+        </p>
+        {% endif %}
         <div class="table-scroll">
           <table>
             <tr><th>Tipo</th><th>%</th></tr>

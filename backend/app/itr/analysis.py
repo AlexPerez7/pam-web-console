@@ -9,6 +9,28 @@ del Vault Analysis Report que SÍ se pueden reconstruir vía API).
 import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from app.config import get_settings
+
+
+def report_tz():
+    """Zona horaria con la que el reporte MUESTRA fechas y horas y calcula
+    el horario laboral (`itr_timezone`, una sola para todos los tenants,
+    decisión de Alex del 2026-11-13). Los cálculos internos siguen en UTC;
+    sólo se convierte al mostrar. Antes todo salía en UTC: para Chile el
+    "horario laboral 08-18" era en realidad 05-15."""
+    return ZoneInfo(get_settings().itr_timezone)
+
+
+def report_tz_label():
+    """Nombre corto para mostrar junto a las horas (ej. "America/Santiago")."""
+    return get_settings().itr_timezone
+
+
+def _fmt(dt, fmt="%d-%m-%Y %H:%M"):
+    """Fecha/hora para mostrar en el reporte, en la zona de `report_tz`."""
+    return dt.astimezone(report_tz()).strftime(fmt)
 
 
 def _to_datetime(epoch_value):
@@ -273,7 +295,7 @@ def analyze_components(components_raw, excluded_names=None):
     return summary
 
 
-def analyze_platforms(platforms_raw, accounts_by_platform):
+def analyze_platforms(platforms_raw, accounts_by_platform, system_platform_ids=None):
     """
     platforms_raw: lista cruda de get_platforms() (cada item con 'general',
                    'credentialsManagement', 'sessionManagement',
@@ -303,7 +325,12 @@ def analyze_platforms(platforms_raw, accounts_by_platform):
     PSMServerID y linkedAccounts (Reconcile/Logon Account) sí vienen
     poblados en el propio Get Platforms (platforms_raw) - no hacía falta
     ningún request extra para esos.
+
+    system_platform_ids: plataformas usadas por cuentas de Safes de sistema
+    (PSM, VaultInternal...) que no entran al reporte. No cuentan como
+    "activas sin cuentas": se usan, aunque sus cuentas no se muestren.
     """
+    system_platform_ids = system_platform_ids or set()
     rows = []
 
     for p in platforms_raw:
@@ -333,6 +360,7 @@ def analyze_platforms(platforms_raw, accounts_by_platform):
                 "is_group": is_group,
                 "active": general.get("active", False),
                 "accounts": accounts_count,
+                "system_use": platform_id in system_platform_ids,
                 "allowed_safes": cred.get("allowedSafes", ""),
                 "change_every_days": cred.get("requirePasswordChangeEveryXDays"),
                 "verify_every_days": cred.get("requirePasswordVerificationEveryXDays"),
@@ -384,7 +412,9 @@ def analyze_platforms(platforms_raw, accounts_by_platform):
             and (r["system_type"] or "").lower() != "application"
         ),
         # plataformas activas sin ninguna cuenta = config habilitada sin uso
-        "unused_active": sum(1 for r in real if r["active"] and r["accounts"] == 0),
+        "unused_active": sum(
+            1 for r in real if r["active"] and r["accounts"] == 0 and not r["system_use"]
+        ),
         "rows": rows,
     }
 
@@ -438,9 +468,7 @@ def analyze_components_detailed(components_raw, excluded_users=None):
                     "component_ip": inst.get("ComponentIP", ""),
                     "version": inst.get("ComponentVersion", ""),
                     "is_logged_on": bool(inst.get("IsLoggedOn")),
-                    "last_logon": last_logon.strftime("%d-%m-%Y %H:%M")
-                    if last_logon
-                    else "Nunca conectado",
+                    "last_logon": _fmt(last_logon) if last_logon else "Nunca conectado",
                     "bucket": bucket,
                 }
             )
@@ -520,7 +548,7 @@ def analyze_connectors(connectors_raw):
                     "used_cpu": used_cpu,
                     "used_memory": used_memory,
                     "update_available": update_available,
-                    "updated_at": updated_at.strftime("%d-%m-%Y %H:%M") if updated_at else "-",
+                    "updated_at": _fmt(updated_at) if updated_at else "-",
                     "is_ok": comp_status in status_ok,
                 }
             )
@@ -615,8 +643,11 @@ def analyze_safes(safes_raw, safe_members_raw=None):
     total = len(safes_raw)
     olac_count = 0
     no_cpm_count = 0
+    no_cpm_with_accounts_count = 0
     empty_count = 0
     concentrated_admin_count = 0
+    no_cpm_with_accounts = []  # (nombre, cuentas) - se listan en el hallazgo
+    concentrated_admin_names = []
     rows = []
 
     for s in safes_raw:
@@ -633,6 +664,11 @@ def analyze_safes(safes_raw, safe_members_raw=None):
         accounts_count = len(accounts_list)
         if accounts_count == 0:
             empty_count += 1
+        elif no_cpm:
+            # Un Safe vacío sin CPM no deja ninguna cuenta sin rotar: el
+            # hallazgo y el KPI usan este conteo (en Acme, 55 -> 13).
+            no_cpm_with_accounts_count += 1
+            no_cpm_with_accounts.append((name, accounts_count))
 
         admin_count = admin_counts.get(name, 0)
         # solo se cuenta como "concentrada" si además se pudo ver la lista de
@@ -640,6 +676,7 @@ def analyze_safes(safes_raw, safe_members_raw=None):
         concentrated_admin = name in safes_with_visible_members and admin_count <= 1
         if concentrated_admin:
             concentrated_admin_count += 1
+            concentrated_admin_names.append(name)
 
         creation = _to_datetime(s.get("creationTime"))
         # lastModificationTime a veces viene en microsegundos en vez de segundos
@@ -660,8 +697,8 @@ def analyze_safes(safes_raw, safe_members_raw=None):
                 "retention_versions": s.get("numberOfVersionsRetention"),
                 "accounts": accounts_count,
                 "creator": (s.get("creator") or {}).get("name", "-"),
-                "creation_date": creation.strftime("%d-%m-%Y") if creation else "-",
-                "last_modified": last_mod.strftime("%d-%m-%Y") if last_mod else "-",
+                "creation_date": _fmt(creation, "%d-%m-%Y") if creation else "-",
+                "last_modified": _fmt(last_mod, "%d-%m-%Y") if last_mod else "-",
                 "admin_count": admin_count,
                 "concentrated_admin": concentrated_admin,
             }
@@ -675,8 +712,12 @@ def analyze_safes(safes_raw, safe_members_raw=None):
         "total": total,
         "olac_count": olac_count,
         "no_cpm_count": no_cpm_count,
+        "no_cpm_with_accounts_count": no_cpm_with_accounts_count,
+        "with_accounts_count": total - empty_count,
         "empty_count": empty_count,
         "concentrated_admin_count": concentrated_admin_count,
+        "no_cpm_with_accounts": sorted(no_cpm_with_accounts, key=lambda x: (-x[1], x[0].lower())),
+        "concentrated_admin_names": sorted(concentrated_admin_names, key=str.lower),
         "retention_days_counts": retention_days_counts,
         "rows": rows,
     }
@@ -710,7 +751,7 @@ def analyze_compliance_breakdown(total_accounts, breakdown_counts):
 
 
 def analyze_compliance_by_platform(
-    accounts, platforms_raw, safes_raw, breakdown_lists, failed_ids=None
+    accounts, platforms_raw, safes_raw, breakdown_lists, failed_ids=None, non_compliant_ids=None
 ):
     """
     Reconstruye una tabla de Compliance por plataforma parecida a la del
@@ -728,6 +769,12 @@ def analyze_compliance_by_platform(
     Service User puede ver (get_all_safes) - si una cuenta vive en un Safe
     que el Service User no tiene permiso de listar, esa columna queda en
     False para esa cuenta (no se arriesga a marcar falsos positivos).
+
+    non_compliant_ids (PAM Web Console, 2026-11-13): set de
+    `app.analysis.non_compliant_account_ids`. Si viene, la columna
+    "Compliant" sale de ahí - el mismo criterio que el % del encabezado,
+    para que la tabla sume lo mismo (en Acme daba 260 contra 328). Las
+    demás columnas quedan como diagnóstico del porqué.
     """
     platform_map = {}
     for p in platforms_raw:
@@ -798,7 +845,10 @@ def analyze_compliance_by_platform(
         for k, v in flags.items():
             if v:
                 row[k] += 1
-        if not any(flags.values()):
+        if non_compliant_ids is not None:
+            if acc.get("id") not in non_compliant_ids:
+                row["compliant"] += 1
+        elif not any(flags.values()):
             row["compliant"] += 1
 
     rows = []
@@ -838,7 +888,7 @@ def analyze_accounts_created_by_month(accounts):
     for acc in accounts:
         created = _to_datetime(acc.get("createdTime"))
         if created:
-            by_month[created.strftime("%Y-%m")] += 1
+            by_month[_fmt(created, "%Y-%m")] += 1
 
     if not by_month:
         return [], []
@@ -864,14 +914,34 @@ def analyze_accounts_created_by_month(accounts):
     return labels, values
 
 
-def analyze_accounts_table(accounts, activities_by_id=None):
+_ACTION_FAIL_RE = re.compile(r"fail", re.IGNORECASE)
+
+
+def _is_psm_connect(action):
+    """Criterio ÚNICO de "conexión PSM" para todo el reporte (Último inicio
+    de sesión, sesiones en 30 días): el Action contiene "PSM Connect" y no
+    es un intento fallido ("PSM Connect failed" no es uso real). Antes cada
+    función usaba un criterio distinto ("contiene" vs "igual a") y el
+    reporte de Acme (2026-11-13) mostraba 32 sesiones en una tabla y
+    "Nunca se logueó 100%" en otra."""
+    action = str(action or "")
+    return "PSM Connect" in action and not _ACTION_FAIL_RE.search(action)
+
+
+def _is_psm_disconnect(action):
+    """Mismo criterio que `_is_psm_connect`, para el cierre de sesión."""
+    action = str(action or "")
+    return "PSM Disconnect" in action and not _ACTION_FAIL_RE.search(action)
+
+
+def analyze_accounts_table(accounts, activities_by_id=None, sort=True):
     """
     accounts: lista cruda de get_all_accounts()
     activities_by_id: dict {accountId: [activities] | None} de
     get_all_account_activities() (el mismo dato ya usado en la pestaña
     KPI's) - opcional. Si se pasa, agrega "Last Logon" con el último "PSM
     Connect" registrado para esa cuenta - a diferencia del conteo de
-    KPI's (limitado a los últimos 30 días), acá se busca el último uso
+    KPI's (limitado a los últimos 30 días), aquí se busca el último uso
     real disponible en el historial, igual que LastLogin en Users Details.
 
     Arma las filas para la tabla completa de cuentas del VAReport:
@@ -888,12 +958,10 @@ def analyze_accounts_table(accounts, activities_by_id=None):
             connects = [
                 a.get("Date")
                 for a in activities
-                if a.get("Action") == "PSM Connect" and a.get("Date")
+                if _is_psm_connect(a.get("Action")) and a.get("Date")
             ]
             last_logon = (
-                datetime.fromtimestamp(max(connects), tz=UTC).strftime("%d-%m-%Y %H:%M")
-                if connects
-                else "Nunca"
+                _fmt(datetime.fromtimestamp(max(connects), tz=UTC)) if connects else "Nunca"
             )
         rows.append(
             {
@@ -901,11 +969,78 @@ def analyze_accounts_table(accounts, activities_by_id=None):
                 "address": acc.get("address", ""),
                 "platform": acc.get("platformId", ""),
                 "safe": acc.get("safeName", ""),
-                "created": created.strftime("%d-%m-%Y") if created else "-",
+                "created": _fmt(created, "%d-%m-%Y") if created else "-",
                 "last_logon": last_logon,
             }
         )
-    rows.sort(key=lambda r: r["username"].lower())
+    if sort:
+        rows.sort(key=lambda r: r["username"].lower())
+    return rows
+
+
+def analyze_accounts_detail(accounts, platforms_raw, safe_members_raw, activities_by_id=None):
+    """
+    Detalle "plano" por cuenta para la tabla extra de Umbrella (parcial
+    `_accounts_extra.html.j2` del override del cliente): una fila por
+    cuenta x miembro del Safe x máquina remota, como en el Excel que pidió
+    el cliente. Una cuenta sin miembros visibles o sin máquinas remotas
+    igual aparece (una fila con esa columna vacía) - nunca se pierde una
+    cuenta.
+
+    - device_type: `general.systemType` de la plataforma de la cuenta.
+    - origin / remote_machine_part: "RemoteMachines" por cada entrada de
+      `remoteMachinesAccess.remoteMachines` (separadas por ";"); si la
+      cuenta no tiene, "Address" con la dirección de la cuenta.
+    - database: propiedad `Database` de la cuenta (`platformAccountProperties`);
+      vacío si no es una cuenta de base de datos.
+    - last_logon: mismo criterio que `analyze_accounts_table` (último
+      "PSM Connect" del historial; "No disponible" sin Sesiones).
+    """
+    system_type_by_platform = {}
+    for p in platforms_raw or []:
+        general = p.get("general", {}) or {}
+        system_type_by_platform[general.get("id", "")] = general.get("systemType", "") or ""
+
+    members_by_safe = defaultdict(list)
+    for m in safe_members_raw or []:
+        members_by_safe[m.get("safeName", "")].append(m)
+
+    base_rows = analyze_accounts_table(accounts, activities_by_id, sort=False)
+
+    rows = []
+    for acc, base in zip(accounts, base_rows, strict=True):
+        remote = acc.get("remoteMachinesAccess") or {}
+        machines = [x.strip() for x in (remote.get("remoteMachines") or "").split(";") if x.strip()]
+        if machines:
+            origins = [("RemoteMachines", x) for x in machines]
+        else:
+            origins = [("Address", acc.get("address", "") or "")]
+        restricted = "VERDADERO" if remote.get("accessRestrictedToRemoteMachines") else "FALSO"
+        props = acc.get("platformAccountProperties") or {}
+        database = next(
+            (str(v) for k, v in props.items() if str(k).lower() == "database" and v), ""
+        )
+        members = members_by_safe.get(acc.get("safeName", "")) or [{}]
+        for member in members:
+            for origin, machine in origins:
+                rows.append(
+                    {
+                        "device_type": system_type_by_platform.get(acc.get("platformId", ""), ""),
+                        "platform": acc.get("platformId", ""),
+                        "account_name": acc.get("name", ""),
+                        "username": acc.get("userName", ""),
+                        "safe": acc.get("safeName", ""),
+                        "member_name": member.get("memberName", ""),
+                        "member_type": member.get("memberType", ""),
+                        "origin": origin,
+                        "remote_machine_part": machine,
+                        "access_restricted": restricted,
+                        "database": database,
+                        "created": base["created"],
+                        "last_logon": base["last_logon"],
+                    }
+                )
+    rows.sort(key=lambda r: (r["account_name"].lower(), r["member_name"].lower()))
     return rows
 
 
@@ -927,7 +1062,7 @@ def analyze_account_activity(accounts, activities_by_id, window_days=30):
         return sum(
             1
             for a in activities
-            if (a.get("Date") or 0) >= cutoff_epoch and "PSM Connect" in (a.get("Action") or "")
+            if (a.get("Date") or 0) >= cutoff_epoch and _is_psm_connect(a.get("Action"))
         )
 
     rows = []
@@ -990,8 +1125,8 @@ def analyze_account_activity(accounts, activities_by_id, window_days=30):
 _SESSION_DURATION_RE = re.compile(r"Session Duration:\s*(\d+):(\d{2}):(\d{2})")
 _PSM_SERVER_RE = re.compile(r"PSM Server:\s*([^,]+)")
 
-# Horario laboral asumido para "fuera de horario" - UTC, sin config de
-# timezone por cliente todavía (ver docstring de analyze_concurrent_sessions).
+# Horario laboral asumido para "fuera de horario", en la zona del reporte
+# (`report_tz`, ajuste `itr_timezone`).
 _BUSINESS_DAYS = range(0, 5)  # lunes=0 ... viernes=4
 _BUSINESS_HOUR_START = 8
 _BUSINESS_HOUR_END = 18
@@ -1045,9 +1180,9 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
     de sesión por hora del día, sesiones fuera de horario laboral, y
     duración (promedio/mediana + sesiones largas).
 
-    Las horas (distribución horaria, horario laboral) son en UTC - no hay
-    timezone por cliente configurada todavía, así que en tenants fuera de
-    UTC hay que leerlas con ese corrimiento en mente.
+    Las horas (días del gráfico, distribución horaria, horario laboral) son
+    en la zona del reporte (`report_tz`, ajuste `itr_timezone`): una sola
+    para todos los tenants.
     """
     now = datetime.now(UTC)
     cutoff_epoch = (now - timedelta(days=window_days)).timestamp()
@@ -1066,7 +1201,7 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
         if not activities:
             continue
         for a in activities:
-            if a.get("Action") != "PSM Disconnect":
+            if not _is_psm_disconnect(a.get("Action")):
                 continue
             end = a.get("Date") or 0
             if end < cutoff_epoch:
@@ -1090,11 +1225,21 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
                 }
             )
 
-    day_seconds = 86400
-    window_start_day = int(cutoff_epoch // day_seconds) * day_seconds
-    window_end_day = int(now.timestamp() // day_seconds) * day_seconds
-    day_starts = list(range(window_start_day, window_end_day + day_seconds, day_seconds))
-    day_labels = [datetime.fromtimestamp(d, tz=UTC).strftime("%d-%m") for d in day_starts]
+    # Días calendario en la zona del reporte (`report_tz`), no en UTC: un
+    # "día" del gráfico va de medianoche a medianoche hora local.
+    tz = report_tz()
+    day = datetime.fromtimestamp(cutoff_epoch, tz).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    last_day = now.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    day_bounds = []  # (inicio, fin) epoch de cada día local
+    day_labels = []
+    while day <= last_day:
+        next_day = day + timedelta(days=1)
+        day_bounds.append((int(day.timestamp()), int(next_day.timestamp())))
+        day_labels.append(day.strftime("%d-%m"))
+        day = next_day
+    window_start_day = day_bounds[0][0]
     hour_labels = [f"{h:02d}" for h in range(24)]
 
     if not sessions:
@@ -1104,7 +1249,7 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
             "max_concurrent": 0,
             "max_concurrent_at": None,
             "day_labels": day_labels,
-            "day_values": [0 for _ in day_starts],
+            "day_values": [0 for _ in day_bounds],
             "by_server": [],
             "hour_labels": hour_labels,
             "hour_values": [0 for _ in hour_labels],
@@ -1143,8 +1288,7 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
         idx += 1
 
     day_values = []
-    for day_start in day_starts:
-        day_end = day_start + day_seconds
+    for _day_start, day_end in day_bounds:
         peak = carry_in
         while idx < len(changes) and changes[idx][0] < day_end:
             carry_in = changes[idx][1]
@@ -1162,11 +1306,11 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
         by_server.append({"server": server, "max_concurrent": peak, "sessions_counted": len(ivs)})
     by_server.sort(key=lambda r: -r["max_concurrent"])
 
-    # ---- distribución de inicios de sesión por hora del día (UTC) ----
-    hour_counts = Counter(datetime.fromtimestamp(s["start"], tz=UTC).hour for s in sessions)
+    # ---- distribución de inicios de sesión por hora del día (hora local) ----
+    hour_counts = Counter(datetime.fromtimestamp(s["start"], tz=tz).hour for s in sessions)
     hour_values = [hour_counts.get(h, 0) for h in range(24)]
 
-    # ---- fuera de horario laboral (lun-vie 08-18 UTC) ----
+    # ---- fuera de horario laboral (lun-vie 08-18, hora local) ----
     def _is_off_hours(dt):
         return not (
             dt.weekday() in _BUSINESS_DAYS and _BUSINESS_HOUR_START <= dt.hour < _BUSINESS_HOUR_END
@@ -1174,7 +1318,7 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
 
     off_hours_sessions = []
     for s in sessions:
-        dt = datetime.fromtimestamp(s["start"], tz=UTC)
+        dt = datetime.fromtimestamp(s["start"], tz=tz)
         if not _is_off_hours(dt):
             continue
         off_hours_sessions.append(
@@ -1214,7 +1358,7 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
             "account_name": _account_name(s["account_id"]),
             "user": s["user"],
             "server": s["server"],
-            "start_txt": datetime.fromtimestamp(s["start"], tz=UTC).strftime("%d-%m-%Y %H:%M"),
+            "start_txt": _fmt(datetime.fromtimestamp(s["start"], tz=UTC)),
             "duration_txt": _format_duration(s["duration_seconds"]),
         }
         for s in sorted(long_all, key=lambda s: -s["duration_seconds"])[:15]
@@ -1225,9 +1369,7 @@ def analyze_concurrent_sessions(activities_by_id, accounts=None, window_days=30)
         "sessions_counted": len(sessions),
         "max_concurrent": max_concurrent,
         "max_concurrent_at": (
-            datetime.fromtimestamp(max_concurrent_at, tz=UTC).strftime("%d-%m-%Y %H:%M")
-            if max_concurrent_at
-            else None
+            _fmt(datetime.fromtimestamp(max_concurrent_at, tz=UTC)) if max_concurrent_at else None
         ),
         "day_labels": day_labels,
         "day_values": day_values,
@@ -1387,7 +1529,7 @@ def analyze_users(
 
         identity_lookup[uname] = {
             "username": username_exact,
-            "last_login": dt.strftime("%d-%m-%Y %H:%M") if dt else "Nunca",
+            "last_login": _fmt(dt) if dt else "Nunca",
             "last_login_dt": dt,
             "status": raw_status,
             "source": source,
@@ -1446,7 +1588,7 @@ def analyze_users(
                 identity_info["last_login"]
                 if identity_info["last_login_dt"]
                 else (
-                    vault_last_login_dt.strftime("%d-%m-%Y %H:%M")
+                    _fmt(vault_last_login_dt)
                     if vault_last_login_dt
                     else identity_info["last_login"]
                 )
@@ -1475,7 +1617,7 @@ def analyze_users(
             source = vault_u.get("source", "Desconocido")
             last_login_dt = vault_last_login_dt
             if vault_last_login_dt:
-                last_login = vault_last_login_dt.strftime("%d-%m-%Y %H:%M")
+                last_login = _fmt(vault_last_login_dt)
             elif detail_fetched:
                 # el detalle vino sin lastSuccessfulLoginDate -> nunca se logueó
                 last_login = "Nunca"

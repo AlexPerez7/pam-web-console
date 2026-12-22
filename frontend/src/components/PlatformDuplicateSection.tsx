@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 import { Input } from "@/components/ui/input";
 
 /** Formulario "Duplicar plataforma" del detalle de una plataforma — riesgo
@@ -40,7 +41,7 @@ export function PlatformDuplicateSection({
             <label className="text-xs text-muted-foreground">
               Nombre de la copia
               <Input
-                className="mt-1 h-8 text-sm"
+                className="mt-1 h-8 text-sm max-md:h-10"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={`ej. ${platformId}-Copia`}
@@ -49,13 +50,13 @@ export function PlatformDuplicateSection({
             <label className="text-xs text-muted-foreground">
               Descripción (opcional)
               <Input
-                className="mt-1 h-8 text-sm"
+                className="mt-1 h-8 text-sm max-md:h-10"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>
           </div>
-          <div className="flex gap-2">
+          <FormActions>
             <Button
               size="sm"
               disabled={!name.trim() || name.trim() === platformId}
@@ -66,7 +67,7 @@ export function PlatformDuplicateSection({
             <Button variant="ghost" size="sm" onClick={close}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 

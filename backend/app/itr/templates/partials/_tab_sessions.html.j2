@@ -54,7 +54,7 @@
       </div>
 
       <div class="card">
-        <h2>Distribución de inicios de sesión por hora del día (UTC)</h2>
+        <h2>Distribución de inicios de sesión por hora del día (hora de {{ report_tz_label }})</h2>
         <canvas id="sessionsByHourChart"></canvas>
       </div>
 
@@ -84,11 +84,11 @@
         <div class="table-toolbar">
           <h2 style="border:none; margin:0; padding:0;">Sesiones fuera de horario laboral</h2>
           <div class="table-toolbar-actions">
-            <input type="text" id="offHoursSearch" class="table-search" placeholder="Buscar por usuario, cuenta, address o servidor...">
+            <input type="text" id="offHoursSearch" class="table-search" placeholder="Buscar por usuario, cuenta, dirección o servidor...">
             <button id="offHoursExportBtn" class="btn-export">Exportar a CSV</button>
           </div>
         </div>
-        <p class="muted">Los indicadores resumen (% fuera de horario, pico concurrente, duración promedio) están en la pestaña {% if 'kpis' not in excluded_tabs %}<a href="#kpis" class="tab-link" data-jump-target="kpis">KPI's</a>{% else %}KPI's{% endif %}.</p>
+        <p class="muted">Los indicadores resumen (% fuera de horario, pico concurrente, duración promedio) están en la pestaña {% if 'kpis' not in excluded_tabs %}<a href="#kpis" class="tab-link" data-jump-target="kpis">KPIs</a>{% else %}KPIs{% endif %}.</p>
         <div class="table-scroll">
           <table id="offHoursTable" class="sortable">
             <thead>
@@ -145,7 +145,7 @@
         <div class="table-toolbar">
           <h2 style="border:none; margin:0; padding:0;">Actividad por cuenta</h2>
           <div class="table-toolbar-actions">
-            <input type="text" id="activitySearch" class="table-search" placeholder="Buscar por cuenta, safe, address o usuario...">
+            <input type="text" id="activitySearch" class="table-search" placeholder="Buscar por cuenta, safe, dirección o usuario...">
             <button id="activityExportBtn" class="btn-export">Exportar a CSV</button>
           </div>
         </div>

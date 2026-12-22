@@ -19,8 +19,10 @@ import { roleAtLeast } from "@/lib/roles";
 import type {
   AccountBackup,
   AccountBackupsResponse,
+  ObjectSnapshot,
   PlatformBackup,
   PlatformBackupsResponse,
+  SnapshotsResponse,
   TenantSummary,
 } from "@/lib/types";
 
@@ -164,6 +166,106 @@ function PlatformBackupsSection({ tenant }: { tenant: string }) {
   );
 }
 
+const SNAPSHOT_KIND_LABEL: Record<ObjectSnapshot["kind"], string> = {
+  "safe.delete": "Safe borrada",
+  "safe.member.remove": "Miembro quitado",
+  "safe.member.update": "Permisos de miembro editados",
+};
+
+function SnapshotRow({ tenant, snapshot }: { tenant: string; snapshot: ObjectSnapshot }) {
+  const qc = useQueryClient();
+  const [restoring, setRestoring] = useState<Record<string, unknown> | null>(null);
+  const restored = snapshot.restored_at !== null;
+
+  return (
+    <tr className="border-t border-border">
+      <td className="px-3 py-2">{SNAPSHOT_KIND_LABEL[snapshot.kind]}</td>
+      <td className="px-3 py-2">{snapshot.target}</td>
+      <td className="px-3 py-2">{snapshot.operator}</td>
+      <td className="px-3 py-2">{fmtDateTime(snapshot.created_at)}</td>
+      <td className="px-3 py-2">{fmtDateTime(snapshot.expires_at)}</td>
+      <td className="px-3 py-2">
+        {restored ? (
+          <span className="text-xs text-muted-foreground">
+            Restaurado por {snapshot.restored_by} el {fmtDateTime(snapshot.restored_at as string)}
+          </span>
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => setRestoring({})}>
+            <RotateCcw className="size-3.5" />
+            Restaurar
+          </Button>
+        )}
+      </td>
+
+      <DryRunDialog
+        open={restoring !== null}
+        onClose={() => setRestoring(null)}
+        path={`/tenants/${tenant}/snapshots/${snapshot.id}/restore`}
+        changes={restoring ?? {}}
+        title={`Restaurar ${snapshot.target}`}
+        onDone={() => {
+          setRestoring(null);
+          qc.invalidateQueries({ queryKey: ["snapshots", tenant] });
+          qc.invalidateQueries({ queryKey: ["inv", tenant] });
+        }}
+      />
+    </tr>
+  );
+}
+
+function SnapshotsSection({ tenant }: { tenant: string }) {
+  const snapshots = useQuery({
+    queryKey: ["snapshots", tenant],
+    queryFn: () => api<SnapshotsResponse>(`/tenants/${tenant}/snapshots`),
+    enabled: !!tenant,
+  });
+
+  if (!tenant) return null;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <h2 className="text-base font-semibold text-navy-900">Snapshots de safes y miembros</h2>
+      <p className="text-sm text-muted-foreground">
+        Copia guardada antes de borrar una safe, quitar un miembro o cambiar sus permisos. Sin
+        secretos: sólo configuración y permisos. Se conservan 90 días. Restaurar pide la misma
+        confirmación (y aprobación) que la operación original.
+      </p>
+
+      {snapshots.isLoading && (
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Cargando…
+        </div>
+      )}
+      {snapshots.isError && <Alert variant="destructive">{(snapshots.error as Error).message}</Alert>}
+
+      {snapshots.data &&
+        (snapshots.data.snapshots.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Sin snapshots en este tenant.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">Operación</th>
+                  <th className="px-3 py-2 font-medium">Objeto</th>
+                  <th className="px-3 py-2 font-medium">Por</th>
+                  <th className="px-3 py-2 font-medium">Cuándo</th>
+                  <th className="px-3 py-2 font-medium">Vence</th>
+                  <th className="px-3 py-2 font-medium">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {snapshots.data.snapshots.map((sn) => (
+                  <SnapshotRow key={sn.id} tenant={tenant} snapshot={sn} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 export default function AccountBackups() {
   const [tenant, setTenant] = useState("");
 
@@ -239,6 +341,8 @@ export default function AccountBackups() {
       )}
 
       {tenant && <PlatformBackupsSection tenant={tenant} />}
+
+      {tenant && <SnapshotsSection tenant={tenant} />}
     </div>
   );
 }

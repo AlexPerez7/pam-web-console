@@ -1,6 +1,6 @@
 """Anti-fuerza-bruta de /auth/login (R4 de hardening-pre-escritura).
 
-El contador de fallos vive en Redis; acá se sustituye por un dict en memoria
+El contador de fallos vive en Redis; aquí se sustituye por un dict en memoria
 (`fake_cache`) para probar la lógica sin Redis.
 """
 

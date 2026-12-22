@@ -131,7 +131,7 @@ export default function Dashboard() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-4">
         <div>
           <h1 className="text-[22px] font-bold text-navy-900">
             Dashboard
@@ -148,9 +148,9 @@ export default function Dashboard() {
             </p>
           )}
         </div>
-        <div className="flex items-center gap-3 print:hidden">
+        <div className="flex items-center gap-2 md:gap-3 print:hidden">
           <Select value={tenant ?? undefined} onValueChange={setTenant}>
-            <SelectTrigger aria-label="Tenant" className="w-52">
+            <SelectTrigger aria-label="Tenant" className="min-w-0 flex-1 max-md:h-11 md:w-52 md:flex-none">
               <SelectValue placeholder="Elija un tenant" />
             </SelectTrigger>
             <SelectContent>
@@ -163,11 +163,17 @@ export default function Dashboard() {
           </Select>
           {tenant && (
             <>
-              <Button variant="outline" onClick={() => window.print()} disabled={!q.data}>
+              {/* imprimir/PDF es tarea de escritorio */}
+              <Button
+                variant="outline"
+                onClick={() => window.print()}
+                disabled={!q.data}
+                className="max-md:hidden"
+              >
                 <Printer className="size-4" />
                 Imprimir / PDF
               </Button>
-              <Button onClick={doRefresh} disabled={q.isFetching}>
+              <Button onClick={doRefresh} disabled={q.isFetching} className="max-md:h-11">
                 {q.isFetching && <Loader2 className="animate-spin" />}
                 Actualizar
               </Button>
@@ -201,7 +207,7 @@ export default function Dashboard() {
 
       {k && ch && (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-7">
             <Kpi label="Cuentas" value={k.accounts_total} />
             <Kpi
               label="Compliance"

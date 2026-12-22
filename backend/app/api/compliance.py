@@ -12,7 +12,7 @@ de "por qué está en rojo ESTA cuenta ahora".
 from __future__ import annotations
 
 import asyncio
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -22,6 +22,7 @@ from app import analysis
 from app.core import audit, compliance_exemptions
 from app.core.deps import require_tenant_access
 from app.core.tenants import tenant_client
+from app.core.validation import NoNulStr
 from app.cyberark import CyberArkError, Forbidden, NotFound
 from app.db import get_session
 from app.models import Operator, OperatorRole
@@ -54,7 +55,7 @@ async def compliance_accounts(
     reason: Reason = Query(...),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     try:
         async with tenant_client(tenant_id, session) as (tenant, client):
             if reason in _DERIVED_REASONS:
@@ -116,7 +117,7 @@ async def compliance_search(
     q: str = Query(min_length=2, description="nombre / usuario / address / safe"),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Busca cuentas por término libre y devuelve, para cada una, TODAS las
     categorías de `compliance_breakdown` en las que cae (una cuenta puede
     estar en más de una a la vez, ej. `PolicyFailures` + `DisableByUser`) —
@@ -225,7 +226,7 @@ async def compliance_account_status(
     account_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Compliance de UNA cuenta puntual — alimenta la `ComplianceCard` del
     detalle de cuenta. Mismo criterio EXACTO que `compliance_breakdown`
     (ver `analysis.account_compliance`): cruza el `PolicyFailures` nativo
@@ -235,7 +236,7 @@ async def compliance_account_status(
     try:
         async with tenant_client(tenant_id, session) as (tenant, client):
 
-            async def versions() -> list | None:
+            async def versions() -> list[Any] | None:
                 # sólo metadata (fecha/autor, nunca el valor). Best-effort:
                 # si falla (permisos del service account, API), se cae a
                 # `lastModifiedTime` como antes.
@@ -304,8 +305,8 @@ async def compliance_account_status(
 
 
 class _ExemptionCreate(BaseModel):
-    account_id: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
+    account_id: NoNulStr = Field(min_length=1, max_length=120)
+    reason: NoNulStr = Field(min_length=1)
 
 
 @router.get("/exemptions")
@@ -313,7 +314,7 @@ async def list_compliance_exemptions(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Qué cuentas están excluidas del % de Compliance y por qué (R4):
     nada se excluye en silencio, cualquier viewer+ puede ver la lista."""
     rows = await compliance_exemptions.list_exemptions(session, tenant_id)
@@ -337,7 +338,7 @@ async def create_compliance_exemption(
     body: _ExemptionCreate,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Marca una cuenta como excluida del % de Compliance, con motivo
     obligatorio (R2) — ver docs/specs/compliance-exemptions.md. No toca
     CyberArk: metadata propia de PAM Web Console."""

@@ -22,11 +22,14 @@ function periodicDays(active: boolean | undefined, days: number | undefined) {
   return active && days ? `${days} días` : "-";
 }
 
+// Tarjeta en celular: nombre / ID; PSM, verificación y cambio automáticos;
+// estado
 const platformCols: Column<Platform>[] = [
   {
     key: "id",
     header: "ID",
     width: 150,
+    mobile: "subtitle",
     render: (p) => dash(p.general?.id),
     sortValue: (p) => p.general?.id,
   },
@@ -34,6 +37,7 @@ const platformCols: Column<Platform>[] = [
     key: "name",
     header: "Nombre",
     width: 190,
+    mobile: "title",
     render: (p) => dash(p.general?.name),
     sortValue: (p) => p.general?.name,
   },
@@ -41,6 +45,7 @@ const platformCols: Column<Platform>[] = [
     key: "psm",
     header: "PSM",
     width: 180,
+    mobile: "meta",
     render: (p) => dash(p.psmServerId),
     sortValue: (p) => p.psmServerId,
   },
@@ -48,6 +53,7 @@ const platformCols: Column<Platform>[] = [
     key: "active",
     header: "Estado",
     width: 100,
+    mobile: "badge",
     filterable: false,
     render: (p) => boolBadge(p.general?.active, "activa", "inactiva"),
     sortValue: (p) => (p.general?.active ? 1 : 0),
@@ -56,6 +62,7 @@ const platformCols: Column<Platform>[] = [
     key: "verify_periodic",
     header: "Verificar (automático)",
     width: 140,
+    mobile: "meta",
     filterable: false,
     render: (p) =>
       periodicDays(
@@ -68,6 +75,7 @@ const platformCols: Column<Platform>[] = [
     key: "change_periodic",
     header: "Cambiar (automático)",
     width: 140,
+    mobile: "meta",
     filterable: false,
     render: (p) =>
       periodicDays(
@@ -179,7 +187,8 @@ function PlatformGroup({
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center gap-1.5 px-3 py-2.5 text-left text-sm font-semibold text-navy-900"
+        aria-expanded={open}
+        className="flex w-full items-center gap-1.5 px-3 py-2.5 text-left text-sm font-semibold text-navy-900 max-md:min-h-11"
       >
         {open ? (
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
@@ -275,7 +284,7 @@ function PlatformsView({ tenant }: { tenant: string }) {
           {filtered.length.toLocaleString("es")}
           {searching ? ` de ${q.data.platforms.length.toLocaleString("es")}` : ""}
         </span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 md:ml-auto">
           <Button variant="outline" size="sm" onClick={() => q.refetch()} disabled={q.isFetching}>
             <RefreshCw className={q.isFetching ? "size-3.5 animate-spin" : "size-3.5"} />
             Actualizar

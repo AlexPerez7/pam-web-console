@@ -1,8 +1,19 @@
 name: pam-web-console
 
+# Endurecimiento de los contenedores de la app (R1 de docs/security.md): sin
+# capabilities, sin escalar privilegios y raíz de sólo lectura. Lo único
+# escribible es /tmp (tmpfs: ffmpeg de grabaciones, logo temporal del ITR).
+# El código no escribe en /app (PYTHONDONTWRITEBYTECODE=1).
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:size=512m,mode=1777
+
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     restart: unless-stopped
     environment:
       POSTGRES_DB: pam
@@ -15,30 +26,111 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
-    # sin puertos publicados: solo accesible dentro de la red de compose
+    # sin puertos publicados: solo accesible dentro de la red `backend`
+    networks: [backend]
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # ACL por proceso (R2 y R15 de docs/security.md). El usuario `default`
+    # queda apagado: sin credenciales, todo responde NOAUTH. Cada proceso entra
+    # con su propio usuario y contraseña, limitado a las claves `pam:*` y
+    # `arq:*` y sin los comandos peligrosos (FLUSHALL, CONFIG, KEYS, DEBUG...),
+    # así que la credencial de un contenedor comprometido no sirve para
+    # vaciar ni reconfigurar Redis, ni la de `secrets-admin` para tocar la cola
+    # ARQ. Las contraseñas son independientes y se rotan con
+    # `infra/rotar-redis-password.sh`. Mientras no existan REDIS_API_PASSWORD /
+    # REDIS_WORKER_PASSWORD / REDIS_TOOLS_PASSWORD en `.env`, las tres caen a
+    # `REDIS_PASSWORD` (el esquema anterior), para que el primer deploy no
+    # rompa nada. `+info +dbsize` los pide el arranque del worker de ARQ.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --user
+      - default
+      - "off"
+      - --user
+      - pam_api
+      - "on"
+      - ">${REDIS_API_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_API_PASSWORD (o REDIS_PASSWORD) en .env, ver docs/security.md R15}}"
+      - "~pam:*"
+      - "~arq:*"
+      - "+@all"
+      - "-@dangerous"
+      - "+info"
+      - "+dbsize"
+      - --user
+      - pam_worker
+      - "on"
+      - ">${REDIS_WORKER_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_WORKER_PASSWORD (o REDIS_PASSWORD) en .env, ver docs/security.md R15}}"
+      - "~pam:*"
+      - "~arq:*"
+      - "+@all"
+      - "-@dangerous"
+      - "+info"
+      - "+dbsize"
+      - --user
+      - pam_tools
+      - "on"
+      - ">${REDIS_TOOLS_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_TOOLS_PASSWORD (o REDIS_PASSWORD) en .env, ver docs/security.md R15}}"
+      - "~pam:*"
+      - "+@read"
+      - "+@write"
+      - "+@keyspace"
+      - "+ping"
+      - "-@dangerous"
+    environment:
+      REDIS_API_PASSWORD: ${REDIS_API_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_API_PASSWORD (o REDIS_PASSWORD) en .env}}
+      REDIS_TOOLS_PASSWORD: ${REDIS_TOOLS_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_TOOLS_PASSWORD (o REDIS_PASSWORD) en .env}}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --user pam_api --no-auth-warning -a \"$$REDIS_API_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 12
+    # no publicado al host; sólo `backend`
+    networks: [backend]
+
+  # Migraciones y permisos del rol de la app (R4 de docs/security.md). Única
+  # pieza que se conecta como el dueño `pam`: `api`/`worker` usan `pam_app`,
+  # que no es dueño de `audit_log` y por eso no puede deshabilitar su trigger.
+  # Corre en cada `up` y termina; a mano: `docker compose run --rm migrate`.
+  migrate:
+    <<: *hardened
+    build: ./backend
+    restart: "no"
+    env_file: .env
+    environment:
+      PAM_DB_URL: postgresql+asyncpg://pam:${POSTGRES_PASSWORD}@db:5432/pam
+      PAM_APP_DB_PASSWORD: ${PAM_APP_DB_PASSWORD:?falta PAM_APP_DB_PASSWORD en .env (ver docs/security.md R4)}
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["sh", "-c", "alembic upgrade head && python -m app.db_roles"]
+    healthcheck:
+      disable: true
+    networks: [backend]
 
   api:
+    <<: *hardened
     build: ./backend
     restart: unless-stopped
     env_file: .env
     environment:
-      PAM_DB_URL: postgresql+asyncpg://pam:${POSTGRES_PASSWORD}@db:5432/pam
-      PAM_REDIS_URL: redis://redis:6379/0
+      PAM_DB_URL: postgresql+asyncpg://pam_app:${PAM_APP_DB_PASSWORD:?falta PAM_APP_DB_PASSWORD en .env (ver docs/security.md R4)}@db:5432/pam
+      # el .env entero llega por env_file: se vacía la del dueño para que un
+      # contenedor comprometido no pueda conectarse como `pam` (R4)
+      POSTGRES_PASSWORD: ""
+      PAM_REDIS_URL: redis://pam_api:${REDIS_API_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_API_PASSWORD (o REDIS_PASSWORD) en .env}}@redis:6379/0
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     volumes:
       # secret store: archivo cifrado con age + clave privada, read-only.
       # Se generan en el server (ver README) y NO se commitean.
@@ -47,30 +139,47 @@ services:
     # nunca expuesto directo. (Docker publica saltándose ufw, por eso 127.0.0.1.)
     ports:
       - "127.0.0.1:8000:8000"
+    # `edge` para que nginx lo alcance; `backend` para hablar con db/redis.
+    networks: [edge, backend]
 
   worker:
+    <<: *hardened
     build: ./backend
     restart: unless-stopped
     env_file: .env
     environment:
-      PAM_DB_URL: postgresql+asyncpg://pam:${POSTGRES_PASSWORD}@db:5432/pam
-      PAM_REDIS_URL: redis://redis:6379/0
+      PAM_DB_URL: postgresql+asyncpg://pam_app:${PAM_APP_DB_PASSWORD:?falta PAM_APP_DB_PASSWORD en .env (ver docs/security.md R4)}@db:5432/pam
+      # el .env entero llega por env_file: se vacía la del dueño para que un
+      # contenedor comprometido no pueda conectarse como `pam` (R4)
+      POSTGRES_PASSWORD: ""
+      PAM_REDIS_URL: redis://pam_worker:${REDIS_WORKER_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_WORKER_PASSWORD (o REDIS_PASSWORD) en .env}}@redis:6379/0
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     volumes:
       # mismo secret store que `api` (ver ese servicio) -- el worker
       # también necesita autenticar contra CyberArk por tenant.
       - ./secrets:/run/secrets:ro
+      # sólo el certificado público (nunca privkey.pem), para la alerta
+      # `tls_cert_expiring` (vencimiento del certificado TLS de PAM Web Console)
+      - ./tls/fullchain.pem:/run/tls/fullchain.pem:ro
+      # copia en carpeta de los ITR (docs/specs/done/itr-export-carpeta.md): sólo
+      # el worker, y sólo escribe si PAM_ITR_EXPORT_DIR=/itr-export. La
+      # carpeta del host la crea deploy.sh (si la crea Docker queda de root).
+      - ${PAM_ITR_EXPORT_HOST_DIR:-/opt/pam-web-console-itr-export}:/itr-export
     command: ["arq", "app.jobs.worker.WorkerSettings"]
+    # sin `edge`: no necesita que nginx lo alcance.
+    networks: [backend]
     # sin puertos: no sirve HTTP, sólo consume jobs de Redis. El Dockerfile
     # (compartido con `api`) trae un HEALTHCHECK que pega a
     # localhost:8000/health -- nada escucha ahí en este servicio, así que
     # queda "unhealthy" para siempre aunque el worker esté sano (confirmado
     # en el server, 2026-09-23: procesó jobs bien con ese estado). Se
-    # deshabilita acá; la recuperación ante un crash real la sigue cubriendo
+    # deshabilita aquí; la recuperación ante un crash real la sigue cubriendo
     # `restart: unless-stopped`.
     healthcheck:
       disable: true
@@ -80,12 +189,16 @@ services:
   # ESCRIBIBLE: `api` y `worker` siguen con `:ro`. Se usa a demanda:
   #   docker compose run --rm secrets-admin set-tenant-secret <tenant>
   secrets-admin:
+    <<: *hardened
     build: ./backend
     profiles: ["tools"]
     env_file: .env
     environment:
-      PAM_DB_URL: postgresql+asyncpg://pam:${POSTGRES_PASSWORD}@db:5432/pam
-      PAM_REDIS_URL: redis://redis:6379/0
+      PAM_DB_URL: postgresql+asyncpg://pam_app:${PAM_APP_DB_PASSWORD:?falta PAM_APP_DB_PASSWORD en .env (ver docs/security.md R4)}@db:5432/pam
+      # el .env entero llega por env_file: se vacía la del dueño para que un
+      # contenedor comprometido no pueda conectarse como `pam` (R4)
+      POSTGRES_PASSWORD: ""
+      PAM_REDIS_URL: redis://pam_tools:${REDIS_TOOLS_PASSWORD:-${REDIS_PASSWORD:?falta REDIS_TOOLS_PASSWORD (o REDIS_PASSWORD) en .env}}@redis:6379/0
     depends_on:
       db:
         condition: service_healthy
@@ -95,6 +208,7 @@ services:
     entrypoint: ["python", "manage.py"]
     healthcheck:
       disable: true
+    networks: [backend]
 
   web:
     build: ./frontend
@@ -104,9 +218,14 @@ services:
         condition: service_healthy
     environment:
       PAM_HOSTNAME: ${PAM_HOSTNAME:-pam.local}
+    # R1: nginx arranca como root y baja a `nginx`; tls-init escribe en ./tls.
+    # Sólo se conservan las capabilities que eso necesita.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       # cert TLS. Si el dir está vacío, el contenedor genera uno self-signed
-      # al arrancar. Para uno real: dejar fullchain.pem + privkey.pem acá y
+      # al arrancar. Para uno real: dejar fullchain.pem + privkey.pem aquí y
       # reiniciar. NO se commitea. Ver tls/README.md.
       - ./tls:/etc/nginx/tls
     # :8080 (HTTP, solo localhost) para el acceso por túnel SSH.
@@ -116,6 +235,16 @@ services:
     ports:
       - "127.0.0.1:8080:80"
       - "${PAM_HTTPS_BIND:-127.0.0.1}:443:443"
+    # `edge` solamente: nginx no tiene por qué alcanzar db/redis. Sin esto,
+    # un `web` comprometido podía escribir la cola ARQ (R2 de
+    # docs/security.md).
+    networks: [edge]
 
 volumes:
   db_data:
+
+networks:
+  # Navegador -> nginx -> API.
+  edge:
+  # API/worker -> Postgres/Redis. Sólo los servicios que los necesitan.
+  backend:

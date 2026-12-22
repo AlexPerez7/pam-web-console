@@ -28,6 +28,7 @@ import stat
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 from app.config import get_settings
 
@@ -38,7 +39,7 @@ class SecretStoreError(Exception):
 
 _lock = threading.Lock()
 # (huella del archivo cifrado, contenido descifrado)
-_cache: tuple[tuple[int, int, int], dict] | None = None
+_cache: tuple[tuple[int, int, int], dict[str, Any]] | None = None
 
 
 def _run_age(cmd: list[str], *, stdin: bytes | None = None) -> bytes:
@@ -63,7 +64,7 @@ def _file_key(path: str) -> tuple[int, int, int]:
     return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
-def _decrypt_file(path: str | None = None) -> dict:
+def _decrypt_file(path: str | None = None) -> dict[str, Any]:
     s = get_settings()
     target = path or s.secrets_file
     try:
@@ -79,7 +80,7 @@ def _decrypt_file(path: str | None = None) -> dict:
     return data
 
 
-def _load() -> dict:
+def _load() -> dict[str, Any]:
     global _cache
     key = _file_key(get_settings().secrets_file)
     with _lock:
@@ -90,7 +91,7 @@ def _load() -> dict:
         return data
 
 
-def get_secret(ref: str) -> dict:
+def get_secret(ref: str) -> dict[str, Any]:
     """Devuelve el dict de credenciales para un secret_ref (ej. 'globex')."""
     from app.demo import demo_secret, is_demo
 
@@ -140,7 +141,7 @@ def clean_secret_input(raw: str) -> str:
     return value
 
 
-def _write_store(data: dict) -> Path:
+def _write_store(data: dict[str, Any]) -> Path:
     """Reescribe el archivo cifrado con `data`. Devuelve la ruta de la copia
     previa (`<archivo>.prev`, cifrada con la misma clave).
 

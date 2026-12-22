@@ -60,7 +60,7 @@
               <td>{{ c.host_name }}</td>
               <td>{{ c.os }}</td>
               <td>{{ c.sessions }}</td>
-              <td class="{{ c.status_cls }}">{{ c.status }}</td>
+              <td class="{{ c.status_cls }}">{{ c.status | estado }}</td>
               <td>{{ c.version }}</td>
               <td class="{{ c.update_cls }}">{{ c.update_txt }}</td>
             </tr>
@@ -99,7 +99,7 @@
               {% for c in connectors_view %}
               <tr data-host="{{ c.host_name }}">
                 <td>{{ c.component_label }}</td>
-                <td class="{{ c.status_cls }}">{{ c.component_status }}</td>
+                <td class="{{ c.status_cls }}">{{ c.component_status | estado }}</td>
                 <td>{{ c.component_version }}</td>
                 <td class="{{ c.update_cls }}">{{ c.update_available }}</td>
                 <td>{{ c.cpu_txt }}</td>

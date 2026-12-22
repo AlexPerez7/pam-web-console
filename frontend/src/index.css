@@ -115,8 +115,49 @@
   }
 }
 
+/* Celular (docs/specs/done/vista-mobile.md). Los estilos `hover:` de Tailwind v4
+   ya se aplican sólo con `(hover: hover)`, así que no quedan "pegados" tras
+   un toque. Sin el destello gris al tocar ni la demora del doble toque. */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+a,
+button,
+input,
+label,
+select,
+summary,
+textarea,
+[role="button"],
+[tabindex="0"] {
+  touch-action: manipulation;
+}
+/* Con menos de 16 px, iOS hace zoom al enfocar un campo. Fuera de @layer a
+   propósito: así gana a las utilidades `text-sm`/`text-xs` de cada campo. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* En Android instalado, la barra de estado tapa el inicio de los paneles.
+   Centraliza los 24 px extra que antes sólo tenía AccountDetailPanel.
+   El borde transparente conserva el fondo de cada panel (también el menú
+   navy), no lo anulan los consumidores con p-0 y deja tanto el contenido
+   como el botón de cierre y los encabezados sticky debajo de esa franja.
+   Reutiliza el margen del arreglo original; verificarlo en el dispositivo.
+   No se aplica en la pestaña del navegador ni en escritorio. */
+@media (display-mode: standalone) and (max-width: 767px) {
+  [data-slot="sheet-content"] {
+    border-top: 24px solid transparent;
+  }
+}
+
 /* Impresión / "Guardar como PDF" — pensado para el dashboard. El ocultado de
-   la navegación lo hacen las utilidades `print:hidden` en el markup; acá va
+   la navegación lo hacen las utilidades `print:hidden` en el markup; aquí va
    lo que no es una utilidad: márgenes y corte de tarjetas. */
 @media print {
   main {

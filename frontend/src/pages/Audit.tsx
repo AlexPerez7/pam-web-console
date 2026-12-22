@@ -97,7 +97,7 @@ const SUMMARY_CARDS: {
 
 /** Rastro de auditoría de PAM Web Console — distinto del audit nativo de CyberArk
  *  (Audit and Reports / System activities de PVWA, que registra lo que
- *  hace el service account): acá se registra cada acción real de un
+ *  hace el service account): aquí se registra cada acción real de un
  *  OPERADOR de PAM Web Console, escritura o lectura, con `reason` cuando aplica.
  *  Lecturas ocultas por defecto (Tanda 1 de docs/specs/done/audit-page.md) —
  *  "Incluir consultas" las muestra. Paginado por cursor (`before_id`),
@@ -287,12 +287,14 @@ export default function Audit() {
   const columns: Column<AuditEntry>[] = [
     {
       key: "ts",
+      mobile: "meta",
       header: "Fecha y hora",
       render: (e) => <span title={fmtDateTime(e.ts)}>{relTime(e.ts)}</span>,
       sortValue: (e) => e.ts,
     },
     {
       key: "operator",
+      mobile: "subtitle",
       header: "Operador",
       render: (e) => (
         <span>
@@ -310,12 +312,13 @@ export default function Audit() {
         </span>
       ),
     },
-    { key: "tenant_id", header: "Tenant", render: (e) => dash(e.tenant_id) },
+    { key: "tenant_id", mobile: "meta", header: "Tenant", render: (e) => dash(e.tenant_id) },
     { key: "category", header: "Categoría", render: (e) => e.category },
-    { key: "action", header: "Acción", render: (e) => <span title={e.action}>{e.label}</span> },
+    { key: "action", mobile: "title", header: "Acción", render: (e) => <span title={e.action}>{e.label}</span> },
     { key: "kind", header: "Tipo", render: (e) => kindBadge(e.kind), filterable: false },
     {
       key: "target",
+      mobile: "meta",
       header: "Target",
       render: (e) =>
         e.target ? (
@@ -335,6 +338,7 @@ export default function Audit() {
     },
     {
       key: "result",
+      mobile: "badge",
       header: "Resultado",
       filterable: false,
       render: (e) => (

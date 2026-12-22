@@ -84,7 +84,7 @@ export function IdentityRoleMemberAdd({
           onChange={(e) => setTerm(e.target.value)}
           placeholder="Buscar usuario o rol (nombre, login o correo)"
           aria-label="Buscar usuario o rol de Identity"
-          className="h-9 bg-card pl-8"
+          className="h-9 bg-card pl-8 max-md:h-10"
         />
       </div>
 
@@ -115,7 +115,7 @@ export function IdentityRoleMemberAdd({
                     onClick={() => toggle(c)}
                     aria-pressed={sel}
                     className={cn(
-                      "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors",
+                      "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors max-md:min-h-11",
                       c.alreadyMember ? "cursor-not-allowed opacity-60" : "hover:bg-muted/50",
                       sel && "bg-accent",
                     )}
@@ -161,7 +161,7 @@ export function IdentityRoleMemberAdd({
                 type="button"
                 onClick={() => toggle(s)}
                 aria-label={`Quitar ${s.name} de la selección`}
-                className="ml-0.5 rounded-sm opacity-70 hover:opacity-100"
+                className="ml-0.5 rounded-sm opacity-70 hover:opacity-100 max-md:-my-2 max-md:-mr-2 max-md:p-2.5"
               >
                 <X className="size-3" />
               </button>
@@ -170,7 +170,8 @@ export function IdentityRoleMemberAdd({
         </div>
       )}
 
-      <div className="flex justify-end gap-2">
+      {/* en celular apilados a todo el ancho; "Agregar" (el último) abajo */}
+      <div className="flex flex-col gap-2 max-md:*:h-11 max-md:*:w-full md:flex-row md:justify-end">
         <Button variant="outline" size="sm" onClick={onCancel}>
           Cancelar
         </Button>

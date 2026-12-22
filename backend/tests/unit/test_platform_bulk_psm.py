@@ -70,7 +70,7 @@ async def env(session, monkeypatch):
     fake = FakeClient()
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(writeop, "tenant_client", fake_tc)
@@ -156,7 +156,7 @@ def test_preview_plataforma_inexistente(env):
 
 
 def test_preview_cap_de_lote(env):
-    ids = [f"plat-{i}" for i in range(51)]  # write_object_cap default = 50
+    ids = [f"plat-{i}" for i in range(101)]  # platform_psm_bulk_cap default = 100
     r = env["client"].post(
         "/tenants/lab/platforms/bulk-psm-update/preview",
         json={"platform_ids": ids, "psm_server_id": "PSM2"},
@@ -291,7 +291,8 @@ async def test_audita_una_vez_por_lote_con_el_detalle(env, session):
 
 
 def test_cap_de_lote(env):
-    ids = [f"plat-{i}" for i in range(51)]
+    # Tope propio del cambio de PSM en lote: PAM_PLATFORM_PSM_BULK_CAP (100).
+    ids = [f"plat-{i}" for i in range(101)]
     r = env["client"].post(
         "/tenants/lab/platforms/bulk-psm-update",
         json={

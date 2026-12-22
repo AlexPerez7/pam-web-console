@@ -7,7 +7,14 @@ files = ["app"]
 exclude = ['^alembic/']
 plugins = ["pydantic.mypy"]
 
-# Pragmatico: nada de --strict todavia. Se sube el rigor por modulo.
+# Rigor tipo --strict (2026-11-16): los flags de abajo valen para todo `app`;
+# los módulos de la lista `deuda` más abajo todavía no los cumplen y los
+# tienen apagados. Al arreglar un módulo, se lo saca de esa lista.
+disallow_any_generics = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+warn_return_any = true
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = true
@@ -25,6 +32,40 @@ no_implicit_optional = true
 [[tool.mypy.overrides]]
 module = "app.itr.*"
 ignore_errors = true
+
+# Deuda de tipado: módulos que aún no pasan los flags de arriba.
+[[tool.mypy.overrides]]
+module = [
+  "app.alero.client",
+  "app.api.approvals",
+  "app.api.audit",
+  "app.api.backups",
+  "app.api.identity",
+  "app.api.inventory",
+  "app.api.itr",
+  "app.api.operators",
+  "app.api.reports",
+  "app.api.system_health",
+  "app.api.writes",
+  "app.core.cache",
+  "app.core.deps",
+  "app.core.notify",
+  "app.core.secrets",
+  "app.core.tenants",
+  "app.cyberark.client",
+  "app.jobs.alerts",
+  "app.main",
+]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+warn_return_any = false
+
+# Datos y transport del modo demo: diccionarios que imitan el JSON de CyberArk.
+[[tool.mypy.overrides]]
+module = ["app.demo", "app.demo.*"]
+disallow_any_generics = false
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

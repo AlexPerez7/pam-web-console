@@ -1,6 +1,8 @@
 import enum
+from datetime import datetime
+from typing import Any
 
-from sqlalchemy import Boolean, Enum, Integer, LargeBinary, String
+from sqlalchemy import JSON, Boolean, DateTime, Enum, Integer, LargeBinary, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -15,7 +17,7 @@ class Tenant(Base, TimestampMixin):
     """
     Un tenant de CyberArk que PAM Web Console opera. v1 solo admite `privilege_cloud`
     (ver docs/PLAN.md, banner de alcance). El SECRETO del service account NO
-    vive acá: `secret_ref` apunta a la entrada en el secret store.
+    vive aquí: `secret_ref` apunta a la entrada en el secret store.
     """
 
     __tablename__ = "tenants"
@@ -61,3 +63,21 @@ class Tenant(Base, TimestampMixin):
     # (service_account_id, private_key, discovery_uri) viven en el secret
     # store bajo la clave "alero" del tenant -- ver app/alero/client.py.
     alero_tenant_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    # Última lectura de la licencia del Vault (capacidad por tipo y fecha de
+    # expiración), que sólo sale del Vault por el puerto 1858: la obtiene
+    # `app.core.license_refresh` con el helper Windows. Ver
+    # docs/specs/license-capacity-login-activity.md (fase 2). Es el último valor
+    # leído, no un dato en vivo: `license_captured_at` dice qué tan viejo es.
+    # `license_expiration` es hora UTC (así la imprime el .exe) sin zona.
+    license_expiration: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    license_expiration_raw: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    license_vault_types: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    license_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    license_captured_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # de dónde salió la fecha: "vault" (helper de Windows) o "manual" (cargada por
+    # un operador). Sólo los tenants con "vault" entran al job semanal que resetea
+    # installeruser; una fecha manual nunca dispara un reseteo.
+    license_source: Mapped[str | None] = mapped_column(String(10), nullable=True)

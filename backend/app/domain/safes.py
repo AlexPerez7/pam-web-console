@@ -17,6 +17,7 @@ from app.domain.safe_permissions import (
     ALL_KEYS,
     PERMISSION_KEYS,
     PRESET_LABELS,
+    api_permissions,
     granted_keys,
     resolve_permissions,
 )
@@ -28,7 +29,7 @@ def _iso_date(epoch: int) -> str:
     return datetime.fromtimestamp(int(epoch), tz=UTC).date().isoformat()
 
 
-def _member_name(changes: dict) -> str:
+def _member_name(changes: dict[str, Any]) -> str:
     return str(changes.get("member_name") or "").strip()
 
 
@@ -41,7 +42,7 @@ def safe_member_body(changes: dict[str, Any]) -> dict[str, Any]:
         "memberName": _member_name(changes),
         "searchIn": str(changes.get("search_in") or "Vault").strip() or "Vault",
         "MemberType": str(changes.get("member_type") or "User"),
-        "permissions": perms,
+        "permissions": api_permissions(perms),
     }
     exp = changes.get("membership_expiration_date")
     if exp:
@@ -49,7 +50,7 @@ def safe_member_body(changes: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
-def build_safe_member_plan(current: dict, changes: dict) -> Plan:
+def build_safe_member_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     name = _member_name(changes)
     member_type = str(changes.get("member_type") or "User")
     search_in = str(changes.get("search_in") or "Vault").strip() or "Vault"
@@ -79,7 +80,7 @@ def build_safe_member_plan(current: dict, changes: dict) -> Plan:
     if not granted:
         warnings.append("el miembro no tendría ningún permiso sobre la safe.")
 
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {"field": "miembro", "from": None, "to": f"{name} ({member_type})"},
         {"field": "buscar en", "from": None, "to": search_in},
         {
@@ -103,7 +104,7 @@ def build_safe_member_plan(current: dict, changes: dict) -> Plan:
 # --- alta de safe (safe.create) ----------------------------------------- #
 
 
-def suggest_safe_defaults(safes: list[dict]) -> dict[str, Any]:
+def suggest_safe_defaults(safes: list[dict[str, Any]]) -> dict[str, Any]:
     """CPM y retención más frecuentes entre las safes existentes del tenant,
     para precargar el form de `safe.create`. Puro. Vacío si no hay safes."""
     if not safes:
@@ -126,7 +127,7 @@ def suggest_safe_defaults(safes: list[dict]) -> dict[str, Any]:
     return out
 
 
-def list_cpm_names(safes: list[dict]) -> list[str]:
+def list_cpm_names(safes: list[dict[str, Any]]) -> list[str]:
     """Nombres de CPM distintos entre las safes existentes del tenant — PAM Web Console
     no tiene (ni CyberArk expone directo) un "listar CPMs disponibles", así
     que se infiere de los que ya gestionan alguna safe. Alimenta el selector
@@ -135,7 +136,7 @@ def list_cpm_names(safes: list[dict]) -> list[str]:
     return sorted({s["managingCPM"] for s in safes if isinstance(s, dict) and s.get("managingCPM")})
 
 
-def build_safe_create_body(changes: dict) -> dict[str, Any]:
+def build_safe_create_body(changes: dict[str, Any]) -> dict[str, Any]:
     body: dict[str, Any] = {"safeName": changes["safe_name"]}
     if changes.get("description"):
         body["description"] = changes["description"]
@@ -149,8 +150,8 @@ def build_safe_create_body(changes: dict) -> dict[str, Any]:
     return body
 
 
-def plan_safe_create(_current: dict, changes: dict) -> Plan:
-    diff: list[dict] = [{"field": "nombre", "from": None, "to": changes["safe_name"]}]
+def plan_safe_create(_current: dict[str, Any], changes: dict[str, Any]) -> Plan:
+    diff: list[dict[str, Any]] = [{"field": "nombre", "from": None, "to": changes["safe_name"]}]
     if changes.get("description"):
         diff.append({"field": "descripción", "from": None, "to": changes["description"]})
     if changes.get("managing_cpm"):
@@ -170,7 +171,7 @@ def plan_safe_create(_current: dict, changes: dict) -> Plan:
 # --- Fase 3: editar / quitar un miembro existente ------------------------ #
 
 
-def safe_member_update_body(member_name: str, changes: dict) -> dict[str, Any]:
+def safe_member_update_body(member_name: str, changes: dict[str, Any]) -> dict[str, Any]:
     """Cuerpo de `PUT /API/Safes/{id}/Members/{memberName}`. `member_name`
     viene de la URL (fuente de verdad), no de `changes`."""
     perms = resolve_permissions(str(changes.get("preset") or "custom"), changes.get("permissions"))
@@ -181,7 +182,7 @@ def safe_member_update_body(member_name: str, changes: dict) -> dict[str, Any]:
     return body
 
 
-def find_member(members: list, name: str) -> dict | None:
+def find_member(members: list[Any], name: str) -> dict[str, Any] | None:
     """Busca un miembro por nombre (case-insensitive) en una lista de
     `client.safe_members(...)`. Lo usan los `fetch` de `safe.member.update` /
     `safe.member.remove` — si no aparece, el endpoint levanta `NotFound`
@@ -193,7 +194,7 @@ def find_member(members: list, name: str) -> dict | None:
     return None
 
 
-def build_safe_member_update_plan(current: dict, changes: dict) -> Plan:
+def build_safe_member_update_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = {"member": {...}} (ya resuelto por el `fetch`, ver
     `find_member`). Compara los permisos/vencimiento pedidos contra los que
     el miembro ya tiene y arma el diff sólo de lo que cambia.
@@ -206,7 +207,7 @@ def build_safe_member_update_plan(current: dict, changes: dict) -> Plan:
     cur_perms_raw = member.get("permissions") or {}
     cur_perms = {k: bool(cur_perms_raw.get(k, False)) for k in ALL_KEYS}
 
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {"field": label, "from": cur_perms[key], "to": new_perms[key]}
         for key, label in PERMISSION_KEYS
         if cur_perms[key] != new_perms[key]
@@ -247,7 +248,7 @@ def build_safe_member_update_plan(current: dict, changes: dict) -> Plan:
     )
 
 
-def build_safe_member_remove_plan(current: dict, _changes: dict) -> Plan:
+def build_safe_member_remove_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = {"member": {...}}. Acción, no edición: `diff` muestra lo
     que se pierde (from -> None), igual que `safe_member_add` lo muestra al
     revés (None -> to)."""
@@ -256,7 +257,7 @@ def build_safe_member_remove_plan(current: dict, _changes: dict) -> Plan:
     perms = {k: bool((member.get("permissions") or {}).get(k, False)) for k in ALL_KEYS}
     granted = granted_keys(perms)
 
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {
             "field": "miembro",
             "from": f"{member['memberName']} ({member.get('memberType') or '—'})",
@@ -280,12 +281,159 @@ def build_safe_member_remove_plan(current: dict, _changes: dict) -> Plan:
     )
 
 
+# --- copiar las membresías de un usuario a otros (safe.member.copy) ------ #
+# Ver `docs/specs/safe-member-copy.md`.
+
+COPY_STATUS_OK = "ok"
+COPY_STATUS_SAME = "same"  # el destino ya es miembro con los mismos permisos
+COPY_STATUS_DIFFERENT = "different"  # ya es miembro con otros permisos: no se toca
+COPY_STATUS_EXPIRED = "expired"  # se pidió copiar un vencimiento que ya pasó
+
+
+def member_permissions(member: dict[str, Any]) -> dict[str, bool]:
+    """`permissions` de un miembro con todas las keys canónicas presentes."""
+    raw = member.get("permissions") or {}
+    return {k: bool(raw.get(k, False)) for k in ALL_KEYS}
+
+
+def direct_memberships(
+    source: str, members_by_safe: dict[str, list[Any]]
+) -> dict[str, dict[str, Any]]:
+    """`safe_id -> miembro` para las safes donde `source` es miembro DIRECTO
+    (por nombre, sin mayúsculas). Las membresías por rol o grupo no cuentan:
+    se informan aparte y no se copian (decisión 1 de la spec)."""
+    out: dict[str, dict[str, Any]] = {}
+    for safe_id, members in members_by_safe.items():
+        member = find_member(members, source)
+        if member is not None:
+            out[safe_id] = member
+    return out
+
+
+def copy_member_changes(
+    source_member: dict[str, Any], target: dict[str, Any], copy_expiration: bool
+) -> dict[str, Any]:
+    """`changes` de `safe.member.add` para dar a `target` exactamente los
+    permisos que `source_member` tiene en la safe (preset `custom`)."""
+    changes: dict[str, Any] = {
+        "member_name": str(target.get("member_name") or "").strip(),
+        "member_type": str(target.get("member_type") or "User"),
+        "search_in": str(target.get("search_in") or "Vault"),
+        "preset": "custom",
+        "permissions": member_permissions(source_member),
+    }
+    exp = source_member.get("membershipExpirationDate")
+    if copy_expiration and exp:
+        changes["membership_expiration_date"] = int(exp)
+    return changes
+
+
+def build_member_copy_row(
+    safe_members: list[Any],
+    source_member: dict[str, Any],
+    target: dict[str, Any],
+    *,
+    copy_expiration: bool,
+    now: int,
+) -> dict[str, Any]:
+    """Qué pasaría al copiar la membresía de `source_member` a `target` en
+    una safe con `safe_members`. Puro. Devuelve `status` (ver `COPY_STATUS_*`),
+    `ok` (sólo `ok` se ejecuta), `diff`, `warnings`, `message` y los
+    `changes` que se enviarían."""
+    changes = copy_member_changes(source_member, target, copy_expiration)
+    name = changes["member_name"]
+    source_perms = changes["permissions"]
+
+    existing = find_member(safe_members, name)
+    if existing is not None:
+        cur = member_permissions(existing)
+        diff = [
+            {"field": label, "from": cur[key], "to": source_perms[key]}
+            for key, label in PERMISSION_KEYS
+            if cur[key] != source_perms[key]
+        ]
+        if not diff:
+            return {
+                "status": COPY_STATUS_SAME,
+                "ok": False,
+                "diff": [],
+                "warnings": [],
+                "message": "ya tiene los mismos permisos",
+                "changes": changes,
+            }
+        return {
+            "status": COPY_STATUS_DIFFERENT,
+            "ok": False,
+            "diff": diff,
+            "warnings": [],
+            "message": "ya es miembro con otros permisos — no se modifica",
+            "changes": changes,
+        }
+
+    exp = changes.get("membership_expiration_date")
+    if exp is not None and int(exp) <= now:
+        return {
+            "status": COPY_STATUS_EXPIRED,
+            "ok": False,
+            "diff": [],
+            "warnings": [],
+            "message": f"la membresía del origen venció el {_iso_date(int(exp))}",
+            "changes": changes,
+        }
+
+    plan = build_safe_member_plan({"members": safe_members}, changes)
+    return {
+        "status": COPY_STATUS_OK,
+        "ok": True,
+        "diff": plan.diff,
+        "warnings": plan.warnings,
+        "message": None,
+        "changes": changes,
+    }
+
+
+# Errores de `AddSafeMember` vistos en el lab (2026-12-11), con la acción a
+# seguir. El texto original de CyberArk se conserva al final.
+_ADD_MEMBER_ERRORS: tuple[tuple[str, str], ...] = (
+    (
+        "SFWS0011",
+        "el service account de PAM Web Console no tiene 'Manage Safe Members' en esta safe; "
+        "pida ese permiso o agregue el miembro desde el PVWA",
+    ),
+    (
+        "SFWS0022",
+        "el usuario no tiene ningún rol de Privilege Cloud asignado; CyberArk no "
+        "permite agregarlo como miembro hasta que se le asigne uno",
+    ),
+)
+
+
+def explain_member_add_error(error: str) -> str:
+    """Mensaje para el operador de una falla al agregar un miembro (alta en
+    lote y copia de membresías). Puro. Un 404 en el alta significa que
+    CyberArk no encontró al principal con ese `searchIn`."""
+    for code, hint in _ADD_MEMBER_ERRORS:
+        if code in error:
+            return f"{hint} ({error})"
+    if "-> 404" in error and "/Members" in error:
+        return (
+            "CyberArk no encontró al usuario: revise el nombre y 'Buscar en' "
+            f"(elíjalo con el buscador) ({error})"
+        )
+    return error
+
+
+def grants_admin(member: dict[str, Any]) -> bool:
+    """El miembro tiene `manageSafe` o `manageSafeMembers` (aviso reforzado)."""
+    return bool(ADMIN_KEYS.intersection(granted_keys(member_permissions(member))))
+
+
 # --- Fase 3: editar una safe existente ----------------------------------- #
 
 _RETENTION_UNIT = {"days": "días", "versions": "versiones"}
 
 
-def _current_retention(safe: dict) -> tuple[str, int] | None:
+def _current_retention(safe: dict[str, Any]) -> tuple[str, int] | None:
     if safe.get("numberOfDaysRetention"):
         return "days", int(safe["numberOfDaysRetention"])
     if safe.get("numberOfVersionsRetention"):
@@ -293,7 +441,7 @@ def _current_retention(safe: dict) -> tuple[str, int] | None:
     return None
 
 
-def safe_update_body(current: dict, changes: dict) -> dict[str, Any]:
+def safe_update_body(current: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     """Cuerpo de `PUT /API/Safes/{id}` — parte del objeto actual (la API
     real pide el objeto completo, no un patch parcial) y sólo pisa lo que
     viene en `changes`."""
@@ -327,11 +475,11 @@ def safe_update_body(current: dict, changes: dict) -> dict[str, Any]:
     return body
 
 
-def build_safe_update_plan(current: dict, changes: dict) -> Plan:
+def build_safe_update_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = el objeto de `client.get_safe(safe_id)`. Compara
     description/managingCPM/retención/olacEnabled contra `changes` — diff
     sólo de lo que cambia. `confirm_phrase` = el `safeName` real."""
-    diff: list[dict] = []
+    diff: list[dict[str, Any]] = []
     warnings: list[str] = []
 
     if "description" in changes and changes["description"] != (current.get("description") or ""):
@@ -406,12 +554,12 @@ _DELETE_FIELDS = (
 )
 
 
-def build_safe_delete_plan(current: dict, _changes: dict) -> Plan:
+def build_safe_delete_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = {"safe": {...}} — ya validada vacía (0 cuentas) por el
-    `fetch` del endpoint, que levanta 422 antes de llegar acá si tiene
+    `fetch` del endpoint, que levanta 422 antes de llegar aquí si tiene
     cuentas. Diff = la safe `from -> None`. `confirm_phrase` = `safeName`."""
     safe = current["safe"]
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {"field": label, "from": safe.get(key), "to": None}
         for key, label in _DELETE_FIELDS
         if safe.get(key)

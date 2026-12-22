@@ -1,11 +1,11 @@
 """Cola de aprobaciones de un segundo operador (principio 4). Las
 solicitudes las crea `writeop.run_write`; aprobar = re-enviar el request
 original con el header `X-PAM-Approval-Id` (ver `app.core.approvals`).
-Acá sólo se listan, rechazan o cancelan. Ver docs/specs/dual-approval.md."""
+Aquí sólo se listan, rechazan o cancelan. Ver docs/specs/done/dual-approval.md."""
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -25,7 +25,9 @@ class DecisionIn(BaseModel):
     reason: str | None = None
 
 
-async def _can_decide(session: AsyncSession, op: Operator, tenant_id: str, cache: dict) -> bool:
+async def _can_decide(
+    session: AsyncSession, op: Operator, tenant_id: str, cache: dict[str, Any]
+) -> bool:
     if tenant_id not in cache:
         role = await rbac.effective_role(op, tenant_id, session)
         cache[tenant_id] = role is not None and rbac.role_meets(role, OperatorRole.approver)
@@ -33,7 +35,7 @@ async def _can_decide(session: AsyncSession, op: Operator, tenant_id: str, cache
 
 
 async def _visible(
-    session: AsyncSession, op: Operator, row: ApprovalRequest, cache: dict
+    session: AsyncSession, op: Operator, row: ApprovalRequest, cache: dict[str, Any]
 ) -> tuple[bool, bool]:
     """(la ve, la puede aprobar/rechazar). La ve quien la pidió o quien es
     approver+ en ese tenant; aprobar nunca el propio solicitante."""
@@ -42,7 +44,7 @@ async def _visible(
     return own or eligible, eligible and not own and row.status == "pending"
 
 
-def _row_out(row: ApprovalRequest, can_approve: bool, own: bool) -> dict:
+def _row_out(row: ApprovalRequest, can_approve: bool, own: bool) -> dict[str, Any]:
     return approvals.to_dict(row) | {"can_approve": can_approve, "is_mine": own}
 
 
@@ -51,15 +53,21 @@ async def list_approvals(
     status: Literal["pending", "all"] = "pending",
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    q = select(ApprovalRequest).order_by(ApprovalRequest.created_at.desc()).limit(200)
+) -> dict[str, Any]:
+    # El tope se aplica DESPUÉS de filtrar por visibilidad: con un límite en
+    # SQL, las solicitudes de otros tenants podían desplazar las del operador.
+    q = select(ApprovalRequest).order_by(ApprovalRequest.created_at.desc())
     if status == "pending":
         q = q.where(ApprovalRequest.status == "pending")
+    else:
+        q = q.limit(2000)
     rows = (await session.execute(q)).scalars().all()
-    cache: dict = {}
-    out = []
+    cache: dict[str, Any] = {}
+    out: list[dict[str, Any]] = []
     changed = False
     for row in rows:
+        if len(out) >= 200:
+            break
         before = row.status
         approvals.expire_if_needed(row)
         changed |= before != row.status
@@ -77,14 +85,14 @@ async def list_approvals(
 async def count_pending(
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Pendientes que ESTE operador puede aprobar -- badge del sidebar."""
     rows = (
         (await session.execute(select(ApprovalRequest).where(ApprovalRequest.status == "pending")))
         .scalars()
         .all()
     )
-    cache: dict = {}
+    cache: dict[str, Any] = {}
     n = 0
     for row in rows:
         approvals.expire_if_needed(row)
@@ -111,7 +119,7 @@ async def get_approval(
     approval_id: str,
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     row, can_approve = await _get_visible(session, op, approval_id)
     return _row_out(row, can_approve, row.requested_by_id == op.id)
 
@@ -145,7 +153,7 @@ async def reject(
     request: Request,
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     row, can_approve = await _get_visible(session, op, approval_id)
     if row.status != "pending":
         raise HTTPException(
@@ -170,7 +178,7 @@ async def cancel(
     request: Request,
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     row, _ = await _get_visible(session, op, approval_id)
     if row.requested_by_id != op.id:
         raise HTTPException(status_code=403, detail="sólo quien la solicitó puede cancelarla")

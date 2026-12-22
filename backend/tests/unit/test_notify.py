@@ -337,3 +337,27 @@ async def test_fallo_de_teams_no_loguea_la_url_del_webhook(
     assert await notify_mod.send(_n("[PAM Web Console] Alerta: X", "cuerpo")) is False
     assert "HTTP 400" in caplog.text
     assert "SECRETO" not in caplog.text
+
+
+def test_varias_urls_base_dan_un_boton_por_cada_una(monkeypatch):
+    from app.core import notify as nt
+
+    class _S:
+        alerts_ui_base_url = "https://pam.lab.local/, https://192.168.10.11"
+
+    monkeypatch.setattr(nt, "get_settings", lambda: _S())
+    acts = nt.ui_actions("/reports/itr", "Abrir el ITR en PAM Web Console")
+    assert acts == [
+        ("Abrir el ITR en PAM Web Console (pam.lab.local)", "https://pam.lab.local/reports/itr"),
+        ("Abrir el ITR en PAM Web Console (192.168.10.11)", "https://192.168.10.11/reports/itr"),
+    ]
+    n = nt.with_actions(acts, title="t")
+    card = nt._adaptive_card(n)
+    assert [a["url"] for a in card["actions"]] == [u for _, u in acts]
+    assert "192.168.10.11/reports/itr" in nt.render_text(n)
+
+    _S.alerts_ui_base_url = "https://pam.lab.local"
+    assert nt.ui_actions("/x") == [("Abrir en PAM Web Console", "https://pam.lab.local/x")]
+    _S.alerts_ui_base_url = ""
+    assert nt.ui_actions("/x") == []
+    assert nt.with_actions([], title="t").link == ""

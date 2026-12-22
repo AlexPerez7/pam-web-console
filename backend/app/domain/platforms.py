@@ -12,11 +12,12 @@ releer y verificar → rollback automático si algo más cambió viene de
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from app.core.writeop import Plan
 
 
-def find_target_platform(targets: list, platform_id: str) -> dict | None:
+def find_target_platform(targets: list[Any], platform_id: str) -> dict[str, Any] | None:
     """Busca una plataforma por `PlatformID` en la lista de
     `client.list_target_platforms()` — esa lista trae el ID NUMÉRICO
     interno que exige la API de PSM ("Get target platforms", distinto del
@@ -27,7 +28,7 @@ def find_target_platform(targets: list, platform_id: str) -> dict | None:
     return None
 
 
-def normalize_psm(obj: dict) -> dict:
+def normalize_psm(obj: dict[str, Any]) -> dict[str, Any]:
     """Copia de un objeto `PrivilegedSessionManagement` con
     `PSMServerId`/`PSMServerName` anulados — para comparar si CyberArk
     modificó algo MÁS que esos dos campos al guardar."""
@@ -37,13 +38,13 @@ def normalize_psm(obj: dict) -> dict:
     return clone
 
 
-def plan_platform_psm(platform_id: str) -> Callable[[dict, dict], Plan]:
+def plan_platform_psm(platform_id: str) -> Callable[[dict[str, Any], dict[str, Any]], Plan]:
     """`current` = el objeto `PrivilegedSessionManagement` completo de la
     plataforma (ya resuelto por el `fetch` del endpoint). `changes` =
     `{psm_server_id, psm_server_name}`. `confirm_phrase` = `platform_id`:
     esto afecta a TODAS las cuentas de esa plataforma."""
 
-    def _build(current: dict, changes: dict) -> Plan:
+    def _build(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
         cur_id = current.get("PSMServerId")
         new_id = str(changes.get("psm_server_id") or "")
         if not new_id or new_id == cur_id:
@@ -76,13 +77,15 @@ def plan_platform_psm(platform_id: str) -> Callable[[dict, dict], Plan]:
 # automatizado para estas páginas puntuales).
 
 
-def plan_platform_activation(platform_id: str, target_active: bool) -> Callable[[dict, dict], Plan]:
+def plan_platform_activation(
+    platform_id: str, target_active: bool
+) -> Callable[[dict[str, Any], dict[str, Any]], Plan]:
     """`current` = el objeto target-platform completo (trae `Active`).
     Factory igual a `plan_cpm(action)`: activar/desactivar afecta a TODAS
     las cuentas de la plataforma, así que va con `confirm_phrase` aunque
     sea reversible (mismo techo que `plan_platform_psm`)."""
 
-    def _build(current: dict, _changes: dict) -> Plan:
+    def _build(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
         cur_active = bool(current.get("Active"))
 
         if cur_active == target_active:
@@ -116,13 +119,13 @@ def plan_platform_activation(platform_id: str, target_active: bool) -> Callable[
     return _build
 
 
-def build_platform_duplicate_plan(current: dict, changes: dict) -> Plan:
+def build_platform_duplicate_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """Alta de una copia de la plataforma — riesgo bajo (no toca la
     plataforma origen ni ninguna cuenta), sin `confirm_phrase`, mismo
     criterio que `plan_account_create`/`plan_safe_create`. `current` = el
     objeto target-platform origen (sólo se usa para el nombre en el
     `effect`); `changes = {name, description?}`. `name` no vacío y
-    distinto del origen ya lo valida el endpoint antes de llegar acá (ver
+    distinto del origen ya lo valida el endpoint antes de llegar aquí (ver
     `app.api.writes.platform_duplicate`)."""
     origin = str(current.get("PlatformID") or "")
     name = str(changes.get("name") or "").strip()
@@ -130,7 +133,7 @@ def build_platform_duplicate_plan(current: dict, changes: dict) -> Plan:
     return Plan(patch=[], diff=[], warnings=[], object_count=1, effect=effect)
 
 
-def plan_platform_import(_current: dict, changes: dict) -> Plan:
+def plan_platform_import(_current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`_current` no se usa (es una alta, como `plan_platform_duplicate`).
     `changes = {"filename": str, "size_bytes": int}` — NUNCA el contenido
     real del archivo (evita mandarlo dos veces y que quede en el audit).
@@ -156,14 +159,14 @@ _PLATFORM_DELETE_FIELDS = (
 )
 
 
-def build_platform_delete_plan(current: dict, _changes: dict) -> Plan:
+def build_platform_delete_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = `{"platform": {...}}` — el target-platform completo, ya
     validado sin cuentas en uso por el `fetch` del endpoint (ver
     `app.api.writes.platform_delete`). Diff curado (no el objeto crudo
     completo, que trae toda la política del CPM) — mismo criterio que
     `build_safe_delete_plan`. `confirm_phrase` = el `PlatformID` string."""
     platform = current.get("platform") or {}
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {"field": label, "from": platform.get(key), "to": None}
         for key, label in _PLATFORM_DELETE_FIELDS
         if platform.get(key) is not None

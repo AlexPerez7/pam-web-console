@@ -97,3 +97,57 @@ def test_flag_operador_se_saca_de_argv(monkeypatch):
     )
     assert manage._pop_operator_flag() == "aperez"
     assert manage.sys.argv == ["manage.py", "set-active", "x", "on"]
+
+
+def _otp(db, username="dueno"):
+    """super_admin con contraseña conocida y TOTP enrolado; devuelve el secret."""
+    secret = security.new_totp_secret()
+
+    async def _set() -> None:
+        async with manage.SessionLocal() as s:
+            op = (
+                await s.execute(manage.select(Operator).where(Operator.username == username))
+            ).scalar_one()
+            op.totp_secret = secret
+            op.totp_enrolled = True
+            await s.commit()
+        await manage.engine.dispose()
+
+    asyncio.run(_set())
+    return secret
+
+
+def test_platform_admin_no_toca_a_un_super_admin(db, monkeypatch):
+    db("dueno", OperatorRole.super_admin)
+    db("colega", OperatorRole.platform_admin)
+    actor = ("colega", "platform_admin")
+    with pytest.raises(SystemExit):
+        manage._guard_super_cli(actor, "dueno")
+    with pytest.raises(SystemExit):  # tampoco puede ascender a otro
+        manage._guard_super_cli(actor, "colega", OperatorRole.super_admin)
+
+
+def test_platform_admin_si_toca_cuentas_normales(db):
+    db("colega", OperatorRole.platform_admin)
+    db("otro", OperatorRole.viewer)
+    manage._guard_super_cli(("colega", "platform_admin"), "otro", OperatorRole.approver)
+
+
+def test_super_admin_debe_reconfirmar_con_password_y_totp(db, monkeypatch):
+    db("dueno", OperatorRole.super_admin)
+    db("colega", OperatorRole.platform_admin)
+    secret = _otp(db)
+    actor = ("dueno", "super_admin")
+    monkeypatch.setattr(manage.sys.stdin, "isatty", lambda: True)
+
+    monkeypatch.setattr(manage.getpass, "getpass", lambda _p: "mala")
+    monkeypatch.setattr("builtins.input", lambda _p: security.pyotp.TOTP(secret).now())
+    with pytest.raises(SystemExit):
+        manage._guard_super_cli(actor, "colega", OperatorRole.super_admin)
+
+    monkeypatch.setattr(manage.getpass, "getpass", lambda _p: "x" * 12)
+    manage._guard_super_cli(actor, "colega", OperatorRole.super_admin)
+
+    # el mismo código TOTP no se acepta dos veces
+    with pytest.raises(SystemExit):
+        manage._guard_super_cli(actor, "colega", OperatorRole.super_admin)

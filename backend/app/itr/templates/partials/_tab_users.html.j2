@@ -8,7 +8,7 @@
         </div>
         <div class="kpi-hero">
           <div class="value {{ licenses_avg_pct_cls }}">{{ licenses_avg_pct }}%</div>
-          <div class="label">% uso promedio</div>
+          <div class="label" title="Licencias en uso sobre el total contratado, sumando todos los tipos.">% de uso total</div>
           <div class="delta">{{ licenses_avg_pct_subtitle }}</div>
         </div>
         <div class="kpi-hero">
@@ -45,6 +45,29 @@
         {% endif %}
       </div>
     </div>
+
+    {% if is_cloud and license_expiry %}
+    <div class="grid" style="grid-template-columns: 1fr;">
+      <div class="section-label">Vigencia de la licencia de Privilege Cloud</div>
+      <div class="card" id="licenseExpiryCard">
+        <h2>Vencimiento de la licencia de CyberArk Privilege Cloud</h2>
+        <p class="muted" style="margin: 0 0 14px 0;">
+          Fecha en que vence la licencia de Privilege Cloud contratada con CyberArk para {{ client_name }}.
+        </p>
+        <div class="kpi-row">
+          <div class="kpi">
+            <div class="value">{{ license_expiry.date }}</div>
+            <div class="label">Fecha de expiración</div>
+          </div>
+          <div class="kpi">
+            <div class="value {{ license_expiry.cls }}">{{ license_expiry.days if license_expiry.days >= 0 else 0 }}</div>
+            <div class="label">{{ 'Días restantes' if license_expiry.days >= 0 else 'Licencia vencida' }}</div>
+            <div class="delta {{ license_expiry.cls }}">{{ license_expiry.text }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
 
     <div class="grid" style="grid-template-columns: 1fr 1fr;">
       <div class="section-label">{{ 'Licencias' if is_cloud else 'Actividad de usuarios' }}</div>
@@ -88,7 +111,7 @@
             <button id="licenseUsersExportBtn" class="btn-export">Exportar a CSV</button>
           </div>
         </div>
-        <p class="muted">{% if is_cloud %}Candidato = nunca se logueó o &gt;= {{ inactive_login_days }} días sin loguearse.{% else %}Usuarios (sin cuentas de sistema: componentes, predefinidos de CyberArk, ni el usuario del reporte) que nunca iniciaron sesión o llevan &gt;= {{ inactive_login_days }} días sin hacerlo.{% endif %}</p>
+        <p class="muted">{% if is_cloud %}Candidato = nunca inició sesión o lleva &gt;= {{ inactive_login_days }} días sin iniciarla.{% else %}Usuarios (sin cuentas de sistema: componentes, predefinidos de CyberArk, ni el usuario del reporte) que nunca iniciaron sesión o llevan &gt;= {{ inactive_login_days }} días sin hacerlo.{% endif %}</p>
         <div class="table-scroll">
           <table id="licenseUsersTable" class="sortable">
             <thead>
@@ -97,8 +120,8 @@
                 <th data-type="text">Tipo{{ ' (licencia)' if is_cloud else ' de Usuario' }}</th>
                 <th data-type="text">Estado</th>
                 <th data-type="text">Origen</th>
-                <th data-type="date">Último Login</th>
-                <th data-type="num">Días sin loguearse</th>
+                <th data-type="date">Último inicio de sesión</th>
+                <th data-type="num">Días sin iniciar sesión</th>
                 <th data-type="text">{{ 'Candidato a liberar' if is_cloud else 'Inactivo' }}</th>
               </tr>
             </thead>
@@ -107,7 +130,7 @@
               <tr>
                 <td>{{ r.username }}</td>
                 <td>{{ r.user_type_label }}</td>
-                <td>{{ r.status }}</td>
+                <td>{{ r.status | estado }}</td>
                 <td>{{ r.source }}</td>
                 <td>{{ r.last_login }}</td>
                 <td class="{{ r.login_cls }}">{{ r.days_since_login_txt }}</td>
@@ -140,7 +163,7 @@
 {% if is_cloud %}                <th data-type="text">En Vault</th>
 {% endif %}                <th data-type="num">Membresías de Grupo</th>
                 <th data-type="num">Propiedad Directa de Safe</th>
-                <th data-type="date">Último Login</th>
+                <th data-type="date">Último inicio de sesión</th>
               </tr>
             </thead>
             <tbody>
@@ -149,7 +172,7 @@
                 <td>{{ r.username }}</td>
                 <td>{{ r.user_type }}</td>
                 <td>{{ r.source }}</td>
-                <td>{{ r.status }}</td>
+                <td>{{ r.status | estado }}</td>
 {% if is_cloud %}                <td>{{ r.in_vault | si_no }}</td>
 {% endif %}                <td>{{ r.group_count }}</td>
                 <td>{{ r.direct_safe_ownership }}</td>

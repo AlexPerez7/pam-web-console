@@ -4,12 +4,14 @@
 `reveal` no pasa por `writeop.run_write` (no escribe en CyberArk) pero sí
 exige `reason` y audita `account.backup.reveal` — nunca el secreto.
 `restore` recrea la cuenta reusando la maquinaria de `account.create`
-(Fase 2), con una confirmación reforzada propia chequeada acá (no vía
+(Fase 2), con una confirmación reforzada propia chequeada aquí (no vía
 `Plan.confirm_phrase`, para no tocar `account.create`). Ver
 `docs/specs/account-safe-delete.md`.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -27,6 +29,7 @@ from app.core.backups import (
     list_platform_backups,
 )
 from app.core.deps import require_tenant_access
+from app.core.validation import DbId
 from app.core.writeop import MIN_REASON_LEN, Plan, run_write
 from app.cyberark import CyberArkClient
 from app.db import get_session
@@ -44,7 +47,7 @@ _tenant_admin = require_tenant_access(OperatorRole.tenant_admin)
 _approver = require_tenant_access(OperatorRole.approver)
 
 
-def _to_out(b: AccountBackup) -> dict:
+def _to_out(b: AccountBackup) -> dict[str, Any]:
     return {
         "id": b.id,
         "account_name": b.account_name,
@@ -62,7 +65,7 @@ async def account_backups_list(
     tenant_id: str,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     rows = await list_backups(session, tenant_id)
     return {"backups": [_to_out(b) for b in rows]}
 
@@ -74,12 +77,12 @@ class RevealIn(BaseModel):
 @router.post("/{backup_id}/reveal")
 async def account_backup_reveal(
     tenant_id: str,
-    backup_id: int,
+    backup_id: DbId,
     body: RevealIn,
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     reason = (body.reason or "").strip()
     if len(reason) < MIN_REASON_LEN:
         raise HTTPException(
@@ -116,12 +119,12 @@ class RestoreIn(BaseModel):
 @router.post("/{backup_id}/restore")
 async def account_backup_restore(
     tenant_id: str,
-    backup_id: int,
+    backup_id: DbId,
     body: RestoreIn,
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     backup = await get_backup(session, tenant_id, backup_id)
     if backup is None:
         raise HTTPException(status_code=404, detail=f"backup '{backup_id}' no existe")
@@ -145,14 +148,14 @@ async def account_backup_restore(
     secret = await decrypt_secret(backup.secret_ciphertext)
     changes = account_restore_changes(backup_id, backup.metadata_json, secret)
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         # mismas validaciones que account.create: la safe y la plataforma
         # deben existir hoy (pueden haber cambiado desde que se borró).
         safe = await client.get_safe(changes["safe_name"])
         details = await client.get_platform_details(changes["platform_id"])
         return {"safe": safe, "platform_details": details}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.create_account(build_account_create_body(changes))
 
     return await run_write(
@@ -171,7 +174,7 @@ async def account_backup_restore(
     )
 
 
-def _platform_backup_to_out(b: PlatformBackup) -> dict:
+def _platform_backup_to_out(b: PlatformBackup) -> dict[str, Any]:
     return {
         "id": b.id,
         "platform_id": b.platform_id,
@@ -187,7 +190,7 @@ async def platform_backups_list(
     tenant_id: str,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     rows = await list_platform_backups(session, tenant_id)
     return {"backups": [_platform_backup_to_out(b) for b in rows]}
 
@@ -195,7 +198,7 @@ async def platform_backups_list(
 @platform_router.get("/{backup_id}/download")
 async def platform_backup_download(
     tenant_id: str,
-    backup_id: int,
+    backup_id: DbId,
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),

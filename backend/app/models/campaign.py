@@ -10,7 +10,7 @@ class Campaign(Base, TimestampMixin):
     (típicamente armado desde Troubleshooting) con seguimiento de avance.
     Primera tabla de PAM Web Console que no es audit/backup/config: guarda un
     snapshot de qué cuentas entran, el estado (resuelta/pendiente) se
-    calcula en vivo contra CyberArk, no se persiste acá. Ver
+    calcula en vivo contra CyberArk, no se persiste aquí. Ver
     docs/specs/done/rotation-campaigns.md.
     """
 

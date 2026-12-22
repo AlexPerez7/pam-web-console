@@ -43,7 +43,7 @@ _COLUMNS = [
 
 def compute_target_inactivity(
     accounts: list[dict[str, Any]],
-    activities_by_id: dict[str, list | None],
+    activities_by_id: dict[str, list[Any] | None],
     *,
     inactive_days: int = _DEFAULT_INACTIVE_DAYS,
     now_epoch: int | None = None,

@@ -215,7 +215,7 @@ function PasswordStatusCard({
       }
       title="Estado de la contraseña"
       headerRight={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {mgmtBadge}
           {compliance && <CompliancePill compliant={compliance.compliant} />}
           {exemption ? (
@@ -501,7 +501,7 @@ export function Card({
 }) {
   return (
     <div className="rounded-lg border border-border bg-card">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border px-4 py-3">
         <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
           {icon}
           {title}
@@ -584,7 +584,7 @@ function Stat({
 
 function Kv({ label, value, full }: { label: string; value: React.ReactNode; full?: boolean }) {
   return (
-    <div className={full ? "col-span-2" : undefined}>
+    <div className={full ? "sm:col-span-2" : undefined}>
       <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
         {label}
       </label>
@@ -754,13 +754,16 @@ export function AccountDetailPanel({
         <SheetContent className="flex w-full max-w-2xl flex-col gap-0 p-0">
           <SheetTitle className="sr-only">{heading}</SheetTitle>
 
-          <div className="sticky top-0 z-10 flex flex-col gap-3 bg-card px-6 pb-0 pt-6">
-            <div className="flex items-center gap-1.5 pr-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {/* en celular el encabezado no queda fijo: con título, acciones y
+              pestañas ocuparía media pantalla. SheetContent deja libre la
+              barra de estado en la app instalada para todos los paneles. */}
+          <div className="z-10 flex flex-col gap-3 bg-card px-4 pb-0 pt-4 md:sticky md:top-0 md:px-6 md:pt-6">
+            <div className="flex items-center gap-1.5 pr-10 md:pr-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               <KeyRound className="size-3.5 shrink-0" />
               Cuenta · {(t.data?.name ?? tenant).toString().toUpperCase()}
             </div>
 
-            <h1 className="pr-8 text-[21px] font-bold leading-tight text-balance break-words text-navy-900">
+            <h1 className="pr-10 text-[21px] md:pr-8 font-bold leading-tight text-balance break-words text-navy-900">
               {heading}
             </h1>
 
@@ -894,7 +897,7 @@ export function AccountDetailPanel({
             </Tabs>
           </div>
 
-          <div className="px-6 py-5">
+          <div className="px-4 py-5 md:px-6">
             {detail.isError && (
               <Alert variant="destructive" className="mb-4">
                 {(detail.error as Error).message}
@@ -956,7 +959,7 @@ export function AccountDetailPanel({
 
                 <TabsContent value="detalles" className="mt-0">
                   <Card title="Propiedades de la cuenta">
-                    <div className="grid grid-cols-2 gap-x-5 gap-y-3.5 p-4">
+                    <div className="grid grid-cols-1 gap-x-5 gap-y-3.5 p-4 sm:grid-cols-2">
                       <Kv label="Nombre de cuenta" value={dash(account.name)} full />
                       <Kv label="Usuario" value={dash(account.userName)} />
                       <Kv label="Address" value={dash(account.address)} />

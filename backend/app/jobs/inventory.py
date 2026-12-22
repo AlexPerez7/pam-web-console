@@ -6,7 +6,7 @@ ejecución fuera de un request de FastAPI.
 
 No usa `app.core.tenants.tenant_client`: ese helper levanta
 `HTTPException` ante cualquier falla (pensado para un request real), y
-acá un tenant que falla no debe abortar el resto -- mismo criterio (y
+aquí un tenant que falla no debe abortar el resto -- mismo criterio (y
 mismo patrón de construir el cliente a mano) que `app/api/search.py`
 `_search_one` y `app/api/system_health.py` `_snapshot_for_fanout`.
 """
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +31,9 @@ from app.models import Deployment, Tenant
 logger = logging.getLogger(__name__)
 
 
-async def _audit(session: AsyncSession, tenant_id: str, *, result: str, detail: dict) -> None:
+async def _audit(
+    session: AsyncSession, tenant_id: str, *, result: str, detail: dict[str, Any]
+) -> None:
     # Primer job de PAM Web Console sin un operador humano real detrás -- convención
     # nueva para `audit.record()` (operator/role son strings libres, sin
     # FK, ver app/models/audit.py).
@@ -59,7 +62,7 @@ async def _sync_one_tenant(tenant: Tenant) -> None:
     `app/cyberark/client.py` -- escapó de la jerarquía de `CyberArkError`
     como `AttributeError` y tumbó el proceso entero, dejando sin
     sincronizar a los tenants que quedaban después en el loop) es
-    deliberado pese a ser ancho: acá el costo de un bug no previsto en UN
+    deliberado pese a ser ancho: aquí el costo de un bug no previsto en UN
     tenant es mucho más caro que en un endpoint (aborta la corrida
     completa del cron, no sólo un request) -- mismo criterio que
     `app/api/search.py` `_search_one`."""
@@ -105,10 +108,10 @@ async def _sync_one_tenant(tenant: Tenant) -> None:
     logger.info("sync nocturno: %s -> %d cuentas", tenant.id, count)
 
 
-async def sync_all_tenants_accounts(ctx: dict) -> dict:
+async def sync_all_tenants_accounts(ctx: dict[str, Any]) -> dict[str, Any]:
     """Job ARQ (cron nocturno, ver `app.jobs.worker.WorkerSettings`).
     `ctx` es el contexto estándar de ARQ (redis, job_id, ...), sin uso
-    acá."""
+    aquí."""
     async with SessionLocal() as session:
         tenants = (
             (

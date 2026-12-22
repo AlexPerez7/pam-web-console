@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CpmField } from "@/components/CpmField";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -16,6 +17,7 @@ import { api } from "@/lib/api";
 import { invalidateSafe } from "@/lib/invalidate";
 import { roleAtLeast } from "@/lib/roles";
 import type { TenantSummary } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 type Obj = Record<string, unknown>;
 type RetentionType = "days" | "versions";
@@ -84,7 +86,9 @@ export function SafeEditSection({
   }
 
   return (
-    <section className="min-w-[160px] flex-1">
+    // abierto, en celular ocupa la fila entera (al lado de "Borrar safe"
+    // quedaba de ~160 px)
+    <section className={cn("min-w-[160px] flex-1", editing && "max-md:basis-full")}>
       {!editing ? (
         <Button variant="outline" size="sm" onClick={start}>
           <Pencil className="size-3.5" />
@@ -95,7 +99,7 @@ export function SafeEditSection({
           <label className="text-xs text-muted-foreground">
             Descripción
             <Input
-              className="mt-1 h-8 text-sm"
+              className="mt-1 h-8 text-sm max-md:h-10"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
@@ -111,7 +115,7 @@ export function SafeEditSection({
                 value={retentionType}
                 onValueChange={(v) => setRetentionType(v as RetentionType)}
               >
-                <SelectTrigger className="mt-1 h-8 text-sm">
+                <SelectTrigger className="mt-1 h-8 text-sm max-md:h-10">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -125,29 +129,29 @@ export function SafeEditSection({
               <Input
                 type="number"
                 min={1}
-                className="mt-1 h-8 text-sm"
+                className="mt-1 h-8 text-sm max-md:h-10"
                 value={retentionValue}
                 onChange={(e) => setRetentionValue(e.target.value)}
               />
             </label>
           </div>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground max-md:py-2">
             <input
               type="checkbox"
-              className="size-3.5 accent-primary"
+              className="size-3.5 accent-primary max-md:size-5"
               checked={olacEnabled}
               onChange={() => setOlacEnabled((v) => !v)}
             />
             OLAC (permisos por objeto)
           </label>
-          <div className="flex gap-2">
+          <FormActions>
             <Button size="sm" onClick={preview}>
               Previsualizar cambios
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 

@@ -21,8 +21,9 @@ ya onboardeadas -- todas `operator+`."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,11 +51,11 @@ _operator = require_tenant_access(OperatorRole.operator)
 async def list_discovered_accounts(
     tenant_id: str,
     search: str | None = None,
-    offset: int = 0,
-    limit: int = 50,
+    offset: int = Query(0, ge=0, le=1_000_000),
+    limit: int = Query(50, ge=1, le=500),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         result = await _run(
             session,
@@ -76,7 +77,7 @@ async def get_discovered_account_activities(
     discovered_account_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         activities = await _run(
             session,
@@ -95,7 +96,7 @@ class DiscoveredAccountOnboardChanges(BaseModel):
     secret: str | None = None
     reset_secret: bool = True
     tags: list[str] | None = None
-    additional_properties: dict | None = None
+    additional_properties: dict[str, Any] | None = None
 
 
 class DiscoveredAccountOnboardIn(BaseModel):
@@ -112,7 +113,7 @@ async def onboard_discovered_account(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Onboardea vía el endpoint REAL de Discovery (`.../onboard`) -- ya no
     reusa `account.create` (workaround del primer corte: mandaba un body
     que no coincidía con lo que espera `POST /accounts` y encima apuntaba
@@ -124,10 +125,10 @@ async def onboard_discovered_account(
     `plan_account_create`."""
     changes = body.changes
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_discovered_account(discovered_account_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.onboard_discovered_account(
             discovered_account_id,
             safe_name=changes.safe_name,
@@ -168,13 +169,13 @@ async def _discovered_account_action(
     request: Request,
     op: Operator,
     session: AsyncSession,
-    build_plan: Callable[[dict, dict], Plan],
+    build_plan: Callable[[dict[str, Any], dict[str, Any]], Plan],
     do_apply: Callable[[CyberArkClient], Awaitable[None]],
-) -> dict:
-    async def fetch(client: CyberArkClient) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_discovered_account(discovered_account_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await do_apply(client)
         return {}
 
@@ -202,7 +203,7 @@ async def ignore_discovered_account(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Reusa `body.reason` (el mismo que exige el audit de PAM Web Console) como el
     `reason` opcional que CyberArk guarda junto a la cuenta ignorada -- no
     hace falta un segundo campo de texto en el diálogo."""
@@ -229,7 +230,7 @@ async def restore_discovered_account(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _discovered_account_action(
         feature="discovered_account.restore",
         tenant_id=tenant_id,
@@ -251,7 +252,7 @@ async def delete_discovered_account(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """DELETE con body `{dry_run, reason}` -- mismo patrón que
     `account.delete`/`safe.delete` en `app/api/writes.py`."""
     return await _discovered_account_action(

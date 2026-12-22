@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { useState } from "react";
+import { ChangeDiff } from "@/components/ChangeDiff";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +14,7 @@ import type { ApprovalRequest } from "@/lib/types";
 import { toast, toastError } from "@/components/ui/toast";
 
 // Cola de aprobaciones de un segundo operador (principio 4 de CLAUDE.md,
-// docs/specs/dual-approval.md). "Aprobar" re-envía el request original con
+// docs/specs/done/dual-approval.md). "Aprobar" re-envía el request original con
 // el header X-PAM-Approval-Id a través del DryRunDialog de siempre: el
 // aprobador ve el diff RECALCULADO contra el estado actual antes de
 // confirmar, y escribe su propia razón y confirmación.
@@ -116,7 +117,7 @@ function ApprovalCard({
             <div className="text-xs uppercase tracking-wide text-muted-foreground">
               {a.tenant_id} · {a.feature}
             </div>
-            <div className="truncate font-semibold">{a.target}</div>
+            <div className="break-words font-semibold md:truncate">{a.target}</div>
           </div>
           <Badge variant={st.variant}>{st.label}</Badge>
         </div>
@@ -148,28 +149,7 @@ function ApprovalCard({
         </div>
 
         {a.diff.length > 0 ? (
-          <div className="rounded-lg border border-border">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-muted-foreground">
-                  <th className="px-3 py-1.5 font-medium">Campo</th>
-                  <th className="px-3 py-1.5 font-medium">Antes</th>
-                  <th className="px-3 py-1.5 font-medium">Después</th>
-                </tr>
-              </thead>
-              <tbody>
-                {a.diff.map((d) => (
-                  <tr key={d.field} className="border-t border-border">
-                    <td className="px-3 py-1.5 font-medium">{d.field}</td>
-                    <td className="px-3 py-1.5 text-muted-foreground">
-                      {dash(String(d.from ?? ""))}
-                    </td>
-                    <td className="px-3 py-1.5">{dash(String(d.to ?? ""))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ChangeDiff diff={a.diff} />
         ) : a.effect ? (
           <p className="text-sm">{a.effect.replace(/\*\*/g, "")}</p>
         ) : null}
@@ -188,7 +168,7 @@ function ApprovalCard({
         )}
 
         {a.status === "pending" && (
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-col gap-2 max-md:*:h-11 max-md:*:w-full md:flex-row md:flex-wrap md:justify-end">
             {a.is_mine && (
               <Button
                 variant="ghost"
@@ -200,6 +180,7 @@ function ApprovalCard({
               </Button>
             )}
             {a.can_approve && (
+              // en celular: apilados a todo el ancho, "Revisar y aprobar" abajo
               <>
                 <Button variant="outline" size="sm" onClick={onReject}>
                   Rechazar
@@ -252,8 +233,9 @@ export default function Approvals() {
             <button
               key={s}
               onClick={() => setStatus(s)}
+              aria-pressed={status === s}
               className={
-                "rounded px-3 py-1 text-sm " +
+                "rounded px-3 py-1 text-sm max-md:h-10 " +
                 (status === s ? "bg-accent font-medium" : "text-muted-foreground")
               }
             >

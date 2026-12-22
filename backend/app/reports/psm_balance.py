@@ -23,7 +23,7 @@ _COLUMNS = [
 ]
 
 
-def _platform_psm(p: dict) -> tuple[str | None, str | None]:
+def _platform_psm(p: dict[str, Any]) -> tuple[str | None, str | None]:
     for section in ("sessionManagement", "privilegedSessionManagement"):
         sm = p.get(section) or {}
         pid = sm.get("psmServerId") or sm.get("PSMServerID") or sm.get("psmServerID")
@@ -34,7 +34,9 @@ def _platform_psm(p: dict) -> tuple[str | None, str | None]:
 
 
 def compute_psm_balance(
-    platforms: list[dict], accounts: list[dict], psm_servers: list[dict]
+    platforms: list[dict[str, Any]],
+    accounts: list[dict[str, Any]],
+    psm_servers: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     psm_name = {
         (s.get("ID") or s.get("id")): (s.get("Name") or s.get("name"))
@@ -44,8 +46,8 @@ def compute_psm_balance(
     by_platform = Counter(a.get("platformId") or "" for a in accounts)
 
     rows: list[dict[str, Any]] = []
-    per_psm: Counter = Counter()
-    per_psm_platforms: Counter = Counter()
+    per_psm: Counter[Any] = Counter()
+    per_psm_platforms: Counter[Any] = Counter()
     for p in platforms:
         g = p.get("general") or {}
         pid = g.get("id") or ""

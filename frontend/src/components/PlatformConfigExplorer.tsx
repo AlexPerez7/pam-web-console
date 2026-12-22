@@ -237,7 +237,7 @@ export function PlatformConfigExplorer({ tenant, platformId }: { tenant: string;
       <div className="flex flex-col gap-4 sm:flex-row">
         <nav
           aria-label="Secciones de la configuración"
-          className="max-h-64 shrink-0 overflow-y-auto sm:sticky sm:top-0 sm:max-h-[calc(100vh-18rem)] sm:w-60"
+          className="max-h-64 shrink-0 overflow-y-auto sm:sticky sm:top-0 sm:max-h-[calc(100dvh-18rem)] sm:w-60"
         >
           {cfg.data.tree.map((root) => {
             const Icon = ROOT_ICON[root.id] ?? FileCog;

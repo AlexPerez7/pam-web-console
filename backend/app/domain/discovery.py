@@ -4,17 +4,19 @@ y los métodos `*_discovered_account*` de `app/cyberark/client.py`."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.core.writeop import Plan
 
 
-def _identity(current: dict) -> str:
+def _identity(current: dict[str, Any]) -> str:
     identifiers = current.get("identifiers") or {}
     username = identifiers.get("username") or "?"
     address = identifiers.get("address") or "?"
     return f"{username}@{address}"
 
 
-def plan_discovered_account_onboard(current: dict, changes: dict) -> Plan:
+def plan_discovered_account_onboard(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = la cuenta descubierta (fetch de `get_discovered_account`);
     `changes = {safe_name, platform_id, reset_secret, tags?,
     additional_properties?}` -- nunca el secreto (va aparte, directo a
@@ -31,7 +33,7 @@ def plan_discovered_account_onboard(current: dict, changes: dict) -> Plan:
     return Plan(patch=[], diff=[], warnings=warnings, object_count=1, effect=effect)
 
 
-def plan_discovered_account_ignore(current: dict, _changes: dict) -> Plan:
+def plan_discovered_account_ignore(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     who = _identity(current)
     effect = (
         f"**{who}** se mueve a la lista de ignoradas -- no vuelve a aparecer en los próximos scans."
@@ -39,13 +41,13 @@ def plan_discovered_account_ignore(current: dict, _changes: dict) -> Plan:
     return Plan(patch=[], diff=[], warnings=[], object_count=1, effect=effect)
 
 
-def plan_discovered_account_restore(current: dict, _changes: dict) -> Plan:
+def plan_discovered_account_restore(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     who = _identity(current)
     effect = f"**{who}** vuelve a la lista de cuentas descubiertas pendientes."
     return Plan(patch=[], diff=[], warnings=[], object_count=1, effect=effect)
 
 
-def plan_discovered_account_delete(current: dict, _changes: dict) -> Plan:
+def plan_discovered_account_delete(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     who = _identity(current)
     effect = (
         f"Se borra **{who}** de la lista de descubiertas -- no afecta el "

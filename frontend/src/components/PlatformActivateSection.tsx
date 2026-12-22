@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 
 /** Confirmación "Activar / Desactivar plataforma" del detalle de una
  *  plataforma (Fase 3). Afecta a TODAS las cuentas de la plataforma (el
@@ -42,14 +43,14 @@ export function PlatformActivateSection({
               ? " — el CPM deja de rotarlas y verificarlas hasta reactivarla."
               : " — el CPM retoma la gestión de todas ellas."}
           </p>
-          <div className="flex gap-2">
+          <FormActions>
             <Button size="sm" onClick={() => setDialog({})}>
               Continuar
             </Button>
             <Button variant="ghost" size="sm" onClick={onClose}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 

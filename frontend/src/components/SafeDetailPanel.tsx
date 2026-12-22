@@ -67,7 +67,7 @@ export function SafeDetailPanel({
         </h2>
         <button
           onClick={onClose}
-          className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground max-md:-m-2.5 max-md:flex max-md:size-11 max-md:items-center max-md:justify-center"
           aria-label="Cerrar"
         >
           <X className="size-4" />
@@ -95,7 +95,7 @@ export function SafeDetailPanel({
         </TabsList>
 
         <div className="flex-1 overflow-y-auto p-4">
-          <TabsContent value="detalles" className="mt-0 grid grid-cols-2 gap-x-5 gap-y-3.5">
+          <TabsContent value="detalles" className="mt-0 grid grid-cols-1 gap-x-5 gap-y-3.5 sm:grid-cols-2">
             <Field label="Nombre" value={safe.safeName ?? "—"} />
             <Field label="Descripción" value={safe.description || "—"} />
             <Field label="CPM asignado" value={safe.managingCPM || "—"} />

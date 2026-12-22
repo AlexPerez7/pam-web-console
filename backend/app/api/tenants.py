@@ -5,21 +5,43 @@ el rol RBAC mínimo que exige su endpoint (`require_tenant_access`/
 
 from __future__ import annotations
 
+from datetime import date, datetime
+from typing import Any
+
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import audit, rbac
+from app.core.dbutil import rowcount
 from app.core.deps import current_operator, require_role, require_tenant_access
+from app.core.license_refresh import (
+    LicenseRefreshError,
+    clear_expiration,
+    fetch_vault_license,
+    set_manual_expiration,
+    store_license,
+)
+from app.core.tenants import tenant_client
 from app.db import get_session
-from app.models import Operator, OperatorRole, Tenant
+from app.models import (
+    AlertSilence,
+    AlertState,
+    ApprovalRequest,
+    ComplianceExemption,
+    ComponentInstanceSeen,
+    Operator,
+    OperatorRole,
+    RoleAssignment,
+    Tenant,
+)
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
 
 
-def _to_dict(t: Tenant, my_role: str | None = None) -> dict:
+def _to_dict(t: Tenant, my_role: str | None = None) -> dict[str, Any]:
     return {
         "id": t.id,
         "name": t.name,
@@ -41,7 +63,7 @@ def _to_dict(t: Tenant, my_role: str | None = None) -> dict:
 async def list_tenants(
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     allowed = await rbac.accessible_tenant_ids(op, session)
     rows = (await session.execute(select(Tenant).order_by(Tenant.id))).scalars().all()
     out = []
@@ -58,7 +80,7 @@ async def get_tenant(
     tenant_id: str,
     op: Operator = Depends(require_tenant_access()),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     t = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
     if t is None:
         raise HTTPException(status_code=404, detail="tenant no encontrado")
@@ -75,7 +97,7 @@ async def get_compliance_settings(
     tenant_id: str,
     _: Operator = Depends(require_tenant_access(OperatorRole.tenant_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     t = await session.get(Tenant, tenant_id)
     if t is None:
         raise HTTPException(status_code=404, detail="tenant no encontrado")
@@ -89,7 +111,7 @@ async def put_compliance_settings(
     request: Request,
     op: Operator = Depends(require_role(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Umbral (días) para Compliance: cuentas con la gestión automática
     deshabilitada y sin rotar hace más de esto cuentan como no-compliant
     (ver app.analysis.analyze_accounts). Default 30 (migración 0010) —
@@ -114,6 +136,144 @@ async def put_compliance_settings(
     )
     await session.commit()
     return {"tenant": tenant_id, "compliance_stale_days": t.compliance_stale_days}
+
+
+@router.get("/{tenant_id}/license")
+async def get_vault_license(
+    tenant_id: str,
+    _: Operator = Depends(require_tenant_access()),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Última lectura guardada de la licencia del Vault (fecha de expiración y
+    tabla por tipo). No consulta nada: sólo lo que dejó `POST .../license/refresh`."""
+    t = await session.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="tenant no encontrado")
+    return {
+        "tenant": tenant_id,
+        "expiration": t.license_expiration.isoformat() if t.license_expiration else None,
+        "expiration_raw": t.license_expiration_raw,
+        "types": t.license_vault_types or [],
+        "captured_at": t.license_captured_at.isoformat() if t.license_captured_at else None,
+        "captured_by": t.license_captured_by,
+        "source": t.license_source,
+    }
+
+
+class ManualExpirationIn(BaseModel):
+    expiration: date
+
+
+@router.put("/{tenant_id}/license/expiration")
+async def put_manual_expiration(
+    tenant_id: str,
+    body: ManualExpirationIn,
+    request: Request,
+    op: Operator = Depends(require_tenant_access(OperatorRole.tenant_admin)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Carga a mano la fecha de expiración de la licencia (la que muestra el script
+    de CyberArk o el portal). No toca el tenant: sólo guarda la fecha en PAM Web Console para
+    mostrarla y para avisar a 30 y 15 días del vencimiento. Auditado."""
+    t = await session.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="tenant no encontrado")
+    if body.expiration.year < 2000 or body.expiration.year > 2100:
+        raise HTTPException(status_code=422, detail="la fecha no es plausible (año 2000 a 2100)")
+    before = t.license_expiration.isoformat() if t.license_expiration else None
+    set_manual_expiration(t, datetime(*body.expiration.timetuple()[:3]), op.username)
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="license.expiration.set",
+        result="ok",
+        tenant_id=tenant_id,
+        target=tenant_id,
+        source_ip=request.client.host if request.client else None,
+        detail={"before": before, "after": body.expiration.isoformat()},
+    )
+    await session.commit()
+    return await get_vault_license(tenant_id, op, session)
+
+
+@router.delete("/{tenant_id}/license/expiration")
+async def delete_expiration(
+    tenant_id: str,
+    request: Request,
+    op: Operator = Depends(require_tenant_access(OperatorRole.tenant_admin)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Quita la fecha de expiración guardada (manual o leída del Vault)."""
+    t = await session.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="tenant no encontrado")
+    before = t.license_expiration.isoformat() if t.license_expiration else None
+    clear_expiration(t)
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="license.expiration.clear",
+        result="ok",
+        tenant_id=tenant_id,
+        target=tenant_id,
+        source_ip=request.client.host if request.client else None,
+        detail={"before": before},
+    )
+    await session.commit()
+    return await get_vault_license(tenant_id, op, session)
+
+
+@router.post("/{tenant_id}/license/refresh")
+async def refresh_vault_license(
+    tenant_id: str,
+    request: Request,
+    op: Operator = Depends(require_tenant_access(OperatorRole.tenant_admin)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Lee la licencia del Vault: resetea la contraseña de `installeruser` con el
+    service user del tenant, ejecuta el helper de Windows por SSH y guarda la fecha
+    de expiración. Cambia una contraseña en el tenant, por eso exige `tenant_admin+`
+    y se audita siempre (también si falla)."""
+    t = await session.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="tenant no encontrado")
+    ip = request.client.host if request.client else None
+    try:
+        async with tenant_client(tenant_id, session) as (_, client):
+            lic = await fetch_vault_license(t, client)
+    except LicenseRefreshError as e:
+        await audit.record(
+            session,
+            operator=op.username,
+            role=op.role.value,
+            action="license.vault.refresh",
+            result="error",
+            tenant_id=tenant_id,
+            target=tenant_id,
+            source_ip=ip,
+            detail={"error": str(e)},
+        )
+        await session.commit()
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    store_license(t, lic, op.username)
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="license.vault.refresh",
+        result="ok",
+        tenant_id=tenant_id,
+        target=tenant_id,
+        source_ip=ip,
+        detail={
+            "expiration": lic.expiration.isoformat() if lic.expiration else None,
+            "types": [x.name for x in lic.types],
+        },
+    )
+    await session.commit()
+    return await get_vault_license(tenant_id, op, session)
 
 
 _LOGO_CONTENT_TYPES = {"image/png", "image/jpeg", "image/jpg"}
@@ -144,7 +304,7 @@ async def put_tenant_logo(
     file: UploadFile = File(...),
     op: Operator = Depends(require_role(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Sube (o reemplaza) el logo del cliente — aparece junto al de
     el MSP en el header del reporte ITR (`docs/specs/done/itr-report.md`).
     Se guarda como bytes en la fila del tenant, no como archivo en disco
@@ -192,7 +352,7 @@ async def delete_tenant_logo(
     request: Request,
     op: Operator = Depends(require_role(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     t = await session.get(Tenant, tenant_id)
     if t is None:
         raise HTTPException(status_code=404, detail="tenant no encontrado")
@@ -212,3 +372,79 @@ async def delete_tenant_logo(
     )
     await session.commit()
     return {"tenant": tenant_id, "has_logo": False}
+
+
+@router.delete("/{tenant_id}")
+async def delete_tenant(
+    tenant_id: str,
+    request: Request,
+    confirm: str = "",
+    op: Operator = Depends(require_role(OperatorRole.super_admin)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Elimina un tenant del registro. Irreversible; sólo `super_admin`.
+
+    Exige que el tenant esté deshabilitado (`enabled: false` en el seed) y que
+    se escriba su id como confirmación, para que no se pueda borrar por error
+    un cliente en uso. Se borran sus asignaciones RBAC, silencios y estado de
+    alertas, exenciones de compliance y, por CASCADE de la base, snapshots,
+    respaldos, campañas y archivos de infraestructura del ITR. Se conservan el
+    audit log, el historial de aprobaciones y el de reportes ITR (sin FK a
+    propósito). La credencial en el secret store NO se toca: queda sin uso.
+    Hay que sacarlo también de `seed/tenants.json`, o `seed-tenants` lo
+    vuelve a crear."""
+    t = await session.get(Tenant, tenant_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="tenant no encontrado")
+    if t.enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="deshabilite el tenant antes de eliminarlo (enabled: false en el seed)",
+        )
+    if confirm != t.id:
+        raise HTTPException(
+            status_code=400,
+            detail="confirmación inválida: escriba el id exacto del tenant",
+        )
+
+    canceladas = rowcount(
+        await session.execute(
+            update(ApprovalRequest)
+            .where(ApprovalRequest.tenant_id == t.id, ApprovalRequest.status == "pending")
+            .values(status="cancelled")
+        )
+    )
+    borrados: dict[str, int] = {}
+    for modelo in (
+        RoleAssignment,
+        AlertSilence,
+        AlertState,
+        ComplianceExemption,
+        ComponentInstanceSeen,
+    ):
+        borrados[modelo.__tablename__] = rowcount(
+            await session.execute(delete(modelo).where(modelo.tenant_id == t.id))
+        )
+
+    snapshot = {
+        "name": t.name,
+        "client": t.client,
+        "pvwa_url": t.pvwa_url,
+        "secret_ref": t.secret_ref,
+        "approvals_cancelled": canceladas,
+        "deleted_rows": borrados,
+    }
+    await session.delete(t)
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="tenant.delete",
+        result="ok",
+        tenant_id=tenant_id,
+        target=tenant_id,
+        source_ip=request.client.host if request.client else None,
+        detail=snapshot,
+    )
+    await session.commit()
+    return {"status": "ok", "tenant": tenant_id}

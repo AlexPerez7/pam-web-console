@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   ArchiveRestore,
+  BellRing,
   BadgeCheck,
   BookOpen,
   Briefcase,
@@ -10,7 +11,9 @@ import {
   Check,
   ChevronRight,
   ChevronsUpDown,
+  ClipboardList,
   FileBarChart2,
+  FileSpreadsheet,
   Film,
   Fingerprint,
   Globe,
@@ -30,6 +33,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
+  Scale,
   ScrollText,
   Search,
   Server,
@@ -48,7 +52,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import isotipo from "@/assets/brand/isotipo.svg";
 import { IdleGuard } from "@/components/IdleGuard";
@@ -60,6 +64,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { roleAtLeast, roleLabel } from "@/lib/roles";
@@ -92,7 +97,7 @@ function useAnyTenantAdmin(): boolean {
     queryFn: () => api<TenantSummary[]>("/tenants"),
     enabled: !!operator,
   });
-  if (operator?.role === "platform_admin") return true;
+  if (roleAtLeast(operator?.role, "platform_admin")) return true;
   return (q.data ?? []).some((t) => roleAtLeast(t.my_role, "tenant_admin"));
 }
 
@@ -102,8 +107,8 @@ function useAnyTenantAdmin(): boolean {
 function useSpaces(): Space[] {
   const { operator } = useAuth();
   const showTenantAdmin = useAnyTenantAdmin();
-  const isPlatformAdmin = operator?.role === "platform_admin";
-  // solicitudes que ESTE operador puede aprobar (docs/specs/dual-approval.md)
+  const isPlatformAdmin = roleAtLeast(operator?.role, "platform_admin");
+  // solicitudes que ESTE operador puede aprobar (docs/specs/done/dual-approval.md)
   const pendingApprovals = useQuery({
     queryKey: ["approvals", "count"],
     queryFn: () => api<{ pending: number }>("/approvals/count"),
@@ -146,6 +151,7 @@ function useSpaces(): Space[] {
             { to: "/compliance", label: "Compliance", icon: ShieldCheck },
             { to: "/troubleshooting", label: "Troubleshooting", icon: Wrench },
             { to: "/system-health", label: "System Health", icon: HeartPulse },
+            { to: "/alerts", label: "Alertas", icon: BellRing },
             { to: "/cyberark-status", label: "Estado de CyberArk", icon: Signal },
           ],
         },
@@ -237,7 +243,19 @@ function useSpaces(): Space[] {
       label: "Reportes",
       description: "Reportes, ITR y exportaciones",
       icon: FileBarChart2,
-      groups: [{ items: [{ to: "/reports", label: "Reportes", icon: FileBarChart2 }] }],
+      groups: [
+        {
+          items: [
+            { to: "/reports", label: "Reportes", icon: FileBarChart2 },
+            ...(showTenantAdmin
+              ? [
+                  { to: "/reports/itr", label: "Reporte ITR", icon: ClipboardList },
+                  { to: "/reports/monthly-tickets", label: "Informe de tickets", icon: FileSpreadsheet },
+                ]
+              : []),
+          ],
+        },
+      ],
     },
     {
       id: "administracion",
@@ -256,12 +274,17 @@ function useSpaces(): Space[] {
         },
         {
           title: "Configuración",
-          items: isPlatformAdmin
-            ? [
-                { to: "/tenants", label: "Tenants", icon: Building2 },
-                { to: "/operators", label: "Operadores", icon: UserCog },
-              ]
-            : [],
+          items: [
+            ...(showTenantAdmin
+              ? [{ to: "/psm-balance", label: "Balance de PSM", icon: Scale }]
+              : []),
+            ...(isPlatformAdmin
+              ? [
+                  { to: "/tenants", label: "Tenants", icon: Building2 },
+                  { to: "/operators", label: "Operadores", icon: UserCog },
+                ]
+              : []),
+          ],
         },
       ],
     },
@@ -390,7 +413,7 @@ function SpaceSwitcher({
           "flex w-full items-center gap-2.5 rounded-md border border-navy-700 bg-navy-800 text-left transition-colors duration-150 hover:border-navy-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300",
           collapsed ? "justify-center p-2" : "px-2.5 py-2",
         )}
-        aria-label={`Espacio actual: ${active?.label ?? ""}. Cambiar de espacio`}
+        aria-label={`Espacio ${active?.label ?? ""}. Cambiar de espacio`}
         title={collapsed ? active?.label : undefined}
       >
         <span
@@ -442,6 +465,10 @@ function UserMenuContent({ side, align }: { side: "top" | "bottom" | "right"; al
         <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
         Mi cuenta
       </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => nav("/privacy")} className="gap-2">
+        <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+        Privacidad
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem onClick={() => void logout("current")} className="gap-2">
         <LogOut className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -465,7 +492,7 @@ function SidebarUser({ collapsed }: { collapsed: boolean }) {
           "flex w-full items-center gap-2.5 rounded-md text-left transition-colors duration-150 hover:bg-navy-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300",
           collapsed ? "justify-center p-1.5" : "px-2 py-2",
         )}
-        aria-label={`Cuenta de ${name}, ${roleLabel(operator?.role)}. Abrir menú de usuario`}
+        aria-label={`${name} ${roleLabel(operator?.role)}. Abrir menú de usuario`}
         title={collapsed ? `${name} · ${roleLabel(operator?.role)}` : undefined}
       >
         <Avatar op={operator} />
@@ -488,18 +515,32 @@ function SidebarUser({ collapsed }: { collapsed: boolean }) {
 
 // ---------------------------------------------------------------- sidebar
 
-function NavLinkButton({ item, active, collapsed }: { item: NavItem; active: boolean; collapsed: boolean }) {
+function NavLinkButton({
+  item,
+  active,
+  collapsed,
+  onNavigate,
+}: {
+  item: NavItem;
+  active: boolean;
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
   const nav = useNavigate();
   const loc = useLocation();
   return (
     <button
-      onClick={() => nav({ pathname: item.to, search: loc.search })}
+      onClick={() => {
+        nav({ pathname: item.to, search: loc.search });
+        onNavigate?.();
+      }}
       aria-current={active ? "page" : undefined}
       title={collapsed ? item.label : undefined}
       className={cn(
         "relative flex w-full items-center gap-2.5 rounded-md text-left text-sm transition-colors duration-150",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300",
-        collapsed ? "justify-center px-0 py-2" : "px-2.5 py-1.5",
+        // en celular (panel de navegación) cada ítem mide 44 px de alto
+        collapsed ? "justify-center px-0 py-2" : "px-2.5 py-3 md:py-1.5",
         active ? "bg-sky-500 font-semibold text-navy-900" : "text-sky-100 hover:bg-navy-800 hover:text-white",
       )}
     >
@@ -550,6 +591,49 @@ function CollapseToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   );
 }
 
+/** Grupos y páginas del espacio activo. Compartido por la barra lateral de
+ *  escritorio y el panel de navegación del celular. */
+function SpaceNavGroups({
+  space,
+  activeItem,
+  collapsed,
+  onNavigate,
+}: {
+  space?: Space;
+  activeItem?: NavItem;
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <>
+      {(space?.groups ?? []).map((g, gi) => (
+        <div key={g.title ?? gi} className={cn(gi > 0 && "mt-3")}>
+          {g.title &&
+            (collapsed ? (
+              <div className="mx-2 mb-2 border-t border-navy-700" aria-hidden="true" />
+            ) : (
+              <div className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-sky-300/80">
+                {g.title}
+              </div>
+            ))}
+          <ul className="flex flex-col gap-0.5">
+            {g.items.map((it) => (
+              <li key={it.to}>
+                <NavLinkButton
+                  item={it}
+                  active={activeItem?.to === it.to}
+                  collapsed={collapsed}
+                  onNavigate={onNavigate}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
 function Sidebar({
   spaces,
   active,
@@ -574,7 +658,7 @@ function Sidebar({
   return (
     <aside
       className={cn(
-        "sticky top-0 hidden h-screen shrink-0 flex-col bg-navy-900 text-white transition-[width] duration-150 ease-out md:flex print:!hidden",
+        "sticky top-0 hidden h-dvh shrink-0 flex-col bg-navy-900 text-white transition-[width] duration-150 ease-out md:flex print:!hidden",
         collapsed ? "w-16" : "w-60",
       )}
     >
@@ -601,25 +685,7 @@ function Sidebar({
         aria-label={active?.label ?? "Navegación"}
         className={cn("sidebar-scroll flex-1 overflow-y-auto pb-3", collapsed ? "px-2" : "px-3")}
       >
-        {(active?.groups ?? []).map((g, gi) => (
-          <div key={g.title ?? gi} className={cn(gi > 0 && "mt-3")}>
-            {g.title &&
-              (collapsed ? (
-                <div className="mx-2 mb-2 border-t border-navy-700" aria-hidden="true" />
-              ) : (
-                <div className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-sky-300/80">
-                  {g.title}
-                </div>
-              ))}
-            <ul className="flex flex-col gap-0.5">
-              {g.items.map((it) => (
-                <li key={it.to}>
-                  <NavLinkButton item={it} active={activeItem?.to === it.to} collapsed={collapsed} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        <SpaceNavGroups space={active} activeItem={activeItem} collapsed={collapsed} />
       </nav>
 
       <div className={cn("flex flex-col gap-1 border-t border-navy-700 py-3", collapsed ? "px-2" : "px-3")}>
@@ -632,39 +698,53 @@ function Sidebar({
 
 // ---------------------------------------------------------------- topbar
 
-function MobileNav({ spaces }: { spaces: Space[] }) {
-  const nav = useNavigate();
-  const loc = useLocation();
+/** Navegación en celular: panel desde la izquierda con el selector de
+ *  espacio y las páginas del espacio activo, igual que la barra lateral. Al
+ *  elegir una página se cierra; al cambiar de espacio queda abierto para
+ *  elegir la página dentro del espacio nuevo. */
+function MobileNav({
+  spaces,
+  active,
+  activeItem,
+}: {
+  spaces: Space[];
+  active?: Space;
+  activeItem?: NavItem;
+}) {
+  const [open, setOpen] = useState(false);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className="rounded-md p-1.5 hover:bg-accent md:hidden"
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger
+        className="-ml-1.5 flex size-11 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden"
         aria-label="Abrir menú de navegación"
       >
-        <Menu className="size-5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-[80vh] w-64 overflow-y-auto">
-        {spaces.map((s, i) => (
-          <Fragment key={s.id}>
-            {i > 0 && <DropdownMenuSeparator />}
-            <div className="flex items-center gap-1.5 px-2 pb-1 pt-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              <s.icon className="size-3.5" aria-hidden="true" />
-              {s.label}
-            </div>
-            {allItems(s).map((it) => (
-              <DropdownMenuItem
-                key={it.to}
-                onClick={() => nav({ pathname: it.to, search: loc.search })}
-                className="gap-2"
-              >
-                <it.icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                {it.label}
-              </DropdownMenuItem>
-            ))}
-          </Fragment>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <Menu className="size-5" aria-hidden="true" />
+      </SheetTrigger>
+      <SheetContent
+        side="left"
+        className="max-w-sm gap-0 border-navy-700 bg-navy-900 p-0 text-white md:hidden"
+      >
+        <SheetTitle className="sr-only">Navegación</SheetTitle>
+        <div className="flex items-center gap-2.5 py-3 pl-4 pr-12">
+          <img src={isotipo} alt="" className="h-7 w-auto shrink-0 object-contain" />
+          <div className="min-w-0 leading-tight">
+            <div className="text-sm font-bold tracking-wide">PAM Web Console</div>
+            <div className="truncate text-[11px] text-sky-100">Consola PAM · el MSP</div>
+          </div>
+        </div>
+        <div className="px-3 pb-3">
+          <SpaceSwitcher spaces={spaces} active={active} collapsed={false} />
+        </div>
+        <nav aria-label={active?.label ?? "Navegación"} className="flex-1 px-3 pb-4">
+          <SpaceNavGroups
+            space={active}
+            activeItem={activeItem}
+            collapsed={false}
+            onNavigate={() => setOpen(false)}
+          />
+        </nav>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -681,21 +761,27 @@ function Topbar({
 }) {
   const { operator } = useAuth();
   return (
-    <header className="flex h-13 items-center justify-between gap-3 border-b border-border bg-card px-4 print:hidden">
+    <header className="flex h-13 items-center justify-between gap-2 border-b border-border bg-card px-3 md:gap-3 md:px-4 print:hidden">
       <div className="flex min-w-0 items-center gap-2">
-        <MobileNav spaces={spaces} />
+        <MobileNav spaces={spaces} active={active} activeItem={activeItem} />
         {title ? (
           <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
         ) : active && (
           <nav aria-label="Ubicación" className="min-w-0">
             <ol className="flex items-center gap-1.5 text-sm">
-              <li className="flex items-center gap-1.5 text-muted-foreground">
+              {/* en celular sólo el nombre de la página (el espacio está en el menú) */}
+              <li
+                className={cn(
+                  "items-center gap-1.5 text-muted-foreground",
+                  activeItem ? "hidden md:flex" : "flex",
+                )}
+              >
                 <active.icon className="size-4" aria-hidden="true" />
                 {active.label}
               </li>
               {activeItem && (
                 <>
-                  <li aria-hidden="true">
+                  <li aria-hidden="true" className="hidden md:block">
                     <ChevronRight className="size-3.5 text-muted-foreground" />
                   </li>
                   <li aria-current="page" className="truncate font-semibold text-foreground">
@@ -713,10 +799,10 @@ function Topbar({
         <div className="md:hidden">
           <DropdownMenu>
             <DropdownMenuTrigger
-              className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              aria-label="Abrir menú de usuario"
+              className="flex size-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Avatar op={operator} />
+              <span className="sr-only">Abrir menú de usuario</span>
             </DropdownMenuTrigger>
             <UserMenuContent side="bottom" align="end" />
           </DropdownMenu>
@@ -734,7 +820,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [collapsed, toggle] = useCollapsed();
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-dvh">
       {/* primer foco con Tab: saltea el sidebar (teclado / lector de pantalla) */}
       <a
         href="#contenido"
@@ -759,7 +845,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </a>
           </div>
         )}
-        <main id="contenido" tabIndex={-1} className="flex-1 bg-background p-6 outline-none">
+        <main id="contenido" tabIndex={-1} className="flex-1 bg-background p-3 outline-none md:p-6">
           <Suspense
             fallback={
               <div className="flex h-40 items-center justify-center">

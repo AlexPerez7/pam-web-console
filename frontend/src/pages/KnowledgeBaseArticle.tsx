@@ -20,7 +20,7 @@ import type { KbArticle } from "@/lib/types";
 import { toast } from "@/components/ui/toast";
 
 /** Un artículo completo, en su propia ruta (`/knowledge-base/:id`) — a
- *  diferencia de Safes/Campañas, acá **no** es un panel compartiendo
+ *  diferencia de Safes/Campañas, aquí **no** es un panel compartiendo
  *  pantalla con la lista: es una sección propia, con "Editar" que vuelve
  *  editables los mismos campos en el lugar (sin diálogo aparte). Ver
  *  docs/specs/done/knowledge-base.md. */

@@ -1,7 +1,6 @@
 #!/bin/sh
 set -e
-echo "[entrypoint] alembic upgrade head"
-alembic upgrade head
+# las migraciones las corre el servicio `migrate` (usuario dueño; ver R4)
 echo "[entrypoint] starting uvicorn"
 # --proxy-headers + --forwarded-allow-ips: nginx (contenedor `web`) corre en
 # otra IP de la red de compose, y uvicorn por defecto sólo confía en

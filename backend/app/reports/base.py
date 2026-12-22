@@ -18,7 +18,8 @@ ColumnKind = Literal["text", "date", "bool", "number"]
 # sola cadena separada por comas (`?motivos=A,B`) -- ver `multi_values()`.
 # user: texto con autocompletado de usuarios (Identity + Vault) en el
 # frontend -- viaja igual que un `text` (el nombre de usuario elegido).
-ParamType = Literal["text", "number", "select", "multiselect", "user"]
+# date: calendario en el frontend; viaja como AAAA-MM-DD.
+ParamType = Literal["text", "number", "select", "multiselect", "user", "date"]
 
 
 @dataclass
@@ -39,6 +40,9 @@ class Param:
     # etiqueta legible por valor de `options` (el valor es el que viaja en
     # la query; sin etiqueta, el frontend muestra el valor tal cual)
     option_labels: dict[str, str] | None = None
+    # filtro opcional: el frontend lo esconde tras el botón "Filtros" junto a
+    # Ejecutar (sin valor, el reporte trae todo)
+    advanced: bool = False
 
 
 def multi_values(params: dict[str, Any], key: str, allowed: list[str]) -> set[str]:
@@ -106,6 +110,7 @@ class Report:
                     "options": p.options,
                     "help": p.help,
                     "option_labels": p.option_labels,
+                    "advanced": p.advanced,
                 }
                 for p in self.params
             ],

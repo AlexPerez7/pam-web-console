@@ -4,6 +4,7 @@ import { useState } from "react";
 import { DryRunDialog } from "@/components/DryRunDialog";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { FormActions } from "@/components/ui/form-actions";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { invalidateSafe } from "@/lib/invalidate";
@@ -96,8 +97,9 @@ export function SafeMemberRow({
           {mode === "view" && canUpdate && (
             <button
               onClick={() => setMode("edit")}
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground max-md:-my-2 max-md:flex max-md:size-11 max-md:items-center max-md:justify-center"
               title="Editar permisos"
+              aria-label={`Editar permisos de ${name}`}
             >
               <Pencil className="size-3.5" />
             </button>
@@ -105,8 +107,9 @@ export function SafeMemberRow({
           {mode === "view" && canRemove && (
             <button
               onClick={() => setMode("remove")}
-              className="text-muted-foreground hover:text-destructive"
+              className="text-muted-foreground hover:text-destructive max-md:-my-2 max-md:flex max-md:size-11 max-md:items-center max-md:justify-center"
               title="Quitar de la safe"
+              aria-label={`Quitar a ${name} de la safe`}
             >
               <Trash2 className="size-3.5" />
             </button>
@@ -124,7 +127,7 @@ export function SafeMemberRow({
             <p className="text-sm font-semibold">Editar permisos</p>
             <button
               onClick={resetEdit}
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground max-md:-m-3 max-md:flex max-md:size-11 max-md:items-center max-md:justify-center"
               aria-label="Cerrar edición de permisos"
             >
               <X className="size-4" />
@@ -137,7 +140,7 @@ export function SafeMemberRow({
                 title={o.hint}
                 onClick={() => setPerms(PRESETS[o.value])}
                 className={
-                  "rounded-full border px-2.5 py-0.5 text-xs transition-colors " +
+                  "rounded-full border px-2.5 py-0.5 text-xs transition-colors max-md:px-3 max-md:py-2 " +
                   (preset === o.value
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border hover:bg-muted")
@@ -155,10 +158,10 @@ export function SafeMemberRow({
                 </p>
                 <div className="flex flex-col gap-1">
                   {g.keys.map((k) => (
-                    <label key={k} className="flex items-center gap-2 text-xs">
+                    <label key={k} className="flex items-center gap-2 text-xs max-md:py-1.5">
                       <input
                         type="checkbox"
-                        className="size-3.5 accent-primary"
+                        className="size-3.5 accent-primary max-md:size-5"
                         checked={!!perms[k]}
                         onChange={() => setPerms((s) => ({ ...s, [k]: !s[k] }))}
                       />
@@ -175,24 +178,24 @@ export function SafeMemberRow({
               configuración y los accesos de la safe.
             </Alert>
           )}
-          <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             Vence
             <input
               type="date"
-              className="h-8 rounded-md border border-input bg-card px-2 text-sm"
+              className="h-8 rounded-md border border-input bg-card px-2 text-sm max-md:h-10"
               value={expiration}
               onChange={(e) => setExpiration(e.target.value)}
             />
             <span>(opcional)</span>
           </label>
-          <div className="mt-2 flex gap-2">
+          <FormActions className="mt-2">
             <Button size="sm" onClick={previewUpdate} disabled={!anyPerm}>
               Previsualizar
             </Button>
             <Button variant="ghost" size="sm" onClick={resetEdit}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 
@@ -201,7 +204,7 @@ export function SafeMemberRow({
           <p className="text-sm">
             ¿Quitar a <span className="font-medium">{name}</span> de esta safe?
           </p>
-          <div className="flex gap-2">
+          <FormActions className="max-md:w-full">
             <Button
               variant="destructive"
               size="sm"
@@ -215,7 +218,7 @@ export function SafeMemberRow({
             <Button variant="ghost" size="sm" onClick={() => setMode("view")}>
               Cancelar
             </Button>
-          </div>
+          </FormActions>
         </div>
       )}
 

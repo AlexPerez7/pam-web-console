@@ -152,6 +152,21 @@ def resolve_permissions(preset: str, overrides: dict[str, bool] | None) -> dict[
     return {k: bool(base.get(k, False)) for k in ALL_KEYS}
 
 
+def api_permissions(perms: dict[str, bool]) -> dict[str, bool]:
+    """`permissions` tal como se envía a la API de miembros de safe.
+
+    Con `requestsAuthorizationLevel1` en True, Privilege Cloud (Globex,
+    2026-11-26) rechaza la clave `requestsAuthorizationLevel2` aunque vaya en
+    False (400 PASWS168E): con el preset Approver fallaron las 29 safes. Se
+    omite sólo en ese caso; el resto de los perfiles sigue enviando el objeto
+    completo, que es lo que ya está probado.
+    """
+    out = dict(perms)
+    if out.get("requestsAuthorizationLevel1") and not out.get("requestsAuthorizationLevel2"):
+        out.pop("requestsAuthorizationLevel2", None)
+    return out
+
+
 def granted_keys(perms: dict[str, bool]) -> list[str]:
     """Keys en True, en el orden canónico — para el diff del preview."""
     return [k for k in ALL_KEYS if perms.get(k)]

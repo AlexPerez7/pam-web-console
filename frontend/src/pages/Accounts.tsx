@@ -247,7 +247,12 @@ function SummaryChips({
     },
   ];
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por estado">
+    // en celular, una grilla de 2 x 2 (el texto largo pasa a dos líneas)
+    <div
+      className="grid grid-cols-2 gap-2 md:flex md:flex-wrap"
+      role="group"
+      aria-label="Filtrar por estado"
+    >
       {chips.map((c) => {
         const active = value === c.key;
         return (
@@ -264,7 +269,7 @@ function SummaryChips({
             )}
           >
             <span className={cn("size-2 rounded-full", c.dot)} aria-hidden="true" />
-            <span className="text-sm">{c.label}</span>
+            <span className="min-w-0 flex-1 text-sm md:flex-none">{c.label}</span>
             <span
               className={cn(
                 "text-base font-bold tabular-nums",
@@ -415,12 +420,16 @@ function AccountsView({ tenant }: { tenant: string }) {
         filterable: false,
         width: 235,
         minWidth: 120,
+        // tarjeta del celular: usuario / address; safe, plataforma y último
+        // cambio; el estado arriba a la derecha (docs/specs/done/vista-mobile.md)
+        mobile: "badge",
         render: (a) => <StatusCell account={a} />,
       },
       { key: "name", header: "Nombre", width: 120, render: (a) => dash(a.name) },
       {
         key: "userName",
         header: "Usuario",
+        mobile: "title",
         width: 115,
         render: (a) => dash(a.userName),
         serverFilterable: true,
@@ -428,6 +437,7 @@ function AccountsView({ tenant }: { tenant: string }) {
       {
         key: "address",
         header: "Address",
+        mobile: "subtitle",
         width: 155,
         render: (a) => dash(a.address),
         serverFilterable: true,
@@ -435,11 +445,18 @@ function AccountsView({ tenant }: { tenant: string }) {
       {
         key: "platformId",
         header: "Plataforma",
+        mobile: "meta",
         width: 125,
         render: (a) => dash(a.platformId),
         serverFilterable: true,
       },
-      { key: "safeName", header: "Safe", width: 130, render: (a) => dash(a.safeName) },
+      {
+        key: "safeName",
+        header: "Safe",
+        mobile: "meta",
+        width: 130,
+        render: (a) => dash(a.safeName),
+      },
       {
         key: "remoteMachines",
         header: "Máquinas remotas",
@@ -460,6 +477,7 @@ function AccountsView({ tenant }: { tenant: string }) {
       {
         key: "lastChange",
         header: "Último cambio",
+        mobile: "meta",
         sortable: false,
         filterable: false,
         width: 115,
@@ -582,14 +600,17 @@ function AccountsView({ tenant }: { tenant: string }) {
   );
 
   const filters: ReactNode = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 max-md:w-full">
       <Select
         value={safeName || "__all"}
         onValueChange={(v) => setSafeName(v === "__all" ? "" : v)}
       >
         <SelectTrigger
           aria-label="Filtrar por safe"
-          className={cn("h-8 w-52 text-xs", safeName && "border-sky-300 bg-sky-50")}
+          className={cn(
+            "h-8 w-52 text-xs max-md:h-11 max-md:w-full",
+            safeName && "border-sky-300 bg-sky-50",
+          )}
         >
           <SelectValue placeholder="Safe" />
         </SelectTrigger>

@@ -100,7 +100,7 @@ async def require_audit_reader(
     session: AsyncSession = Depends(get_session),
 ) -> Operator:
     """`/audit`: platform_admin global, o tenant_admin+ efectivo en algún tenant."""
-    if op.role is OperatorRole.platform_admin:
+    if rbac.is_platform_level(op):
         return op
     scope = await rbac.audit_tenant_ids(op, session)
     if scope is None or scope:

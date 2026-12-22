@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -26,6 +27,7 @@ from app.api.inventory import _run
 from app.core import audit, recording_transcode
 from app.core.deps import require_tenant_access
 from app.core.tenants import tenant_client
+from app.core.validation import MAX_UNIX_TIME
 from app.core.writeop import MIN_REASON_LEN
 from app.cyberark import Forbidden, NotFound
 from app.db import get_session
@@ -37,7 +39,7 @@ _viewer = require_tenant_access(OperatorRole.viewer)
 _tenant_admin = require_tenant_access(OperatorRole.tenant_admin)
 
 # La API no documenta un default de rango para "Get recordings" (a
-# diferencia de "Get active sessions") — PAM Web Console lo fija explícito acá en vez
+# diferencia de "Get active sessions") — PAM Web Console lo fija explícito aquí en vez
 # de confiar en que CyberArk lo asuma solo. Ver docs/specs/
 # session-recordings.md.
 _DEFAULT_WINDOW_HOURS = 48
@@ -52,13 +54,17 @@ class RecordingPlayIn(BaseModel):
 @router.get("/recordings")
 async def recordings(
     tenant_id: str,
-    from_time: int | None = Query(None, description="Unix time; default: hace 48 h"),
-    to_time: int | None = Query(None, description="Unix time; default: ahora"),
+    from_time: int | None = Query(
+        None, ge=0, le=MAX_UNIX_TIME, description="Unix time; default: hace 48 h"
+    ),
+    to_time: int | None = Query(
+        None, ge=0, le=MAX_UNIX_TIME, description="Unix time; default: ahora"
+    ),
     safe: str | None = Query(None),
     search: str | None = Query(None),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     now = datetime.now(UTC)
     to_ts = to_time if to_time is not None else int(now.timestamp())
     from_ts = (
@@ -83,7 +89,7 @@ async def recording_activities(
     session_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         rows = await _run(
             session,
@@ -127,7 +133,7 @@ async def _gate_and_fetch_avi(
             detail=f"'reason' es obligatoria (mínimo {MIN_REASON_LEN} caracteres)",
         )
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         try:
             return await client.play_recording(session_id)
         except (NotFound, Forbidden) as e:

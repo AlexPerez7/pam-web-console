@@ -10,18 +10,19 @@ esta función chica).
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from app.cyberark import CyberArkClient, CyberArkError
 
 
 async def all_account_activities(
-    client: CyberArkClient, accounts: list[dict]
-) -> dict[str, list | None]:
+    client: CyberArkClient, accounts: list[dict[str, Any]]
+) -> dict[str, list[Any] | None]:
     """Una cuenta puntual que falla queda en `None` (no se pudo consultar,
     sin permiso, etc.) -- no aborta el resto. Es la parte más lenta de
     estos reportes (1 request por cuenta)."""
 
-    async def _one(acc_id: str) -> tuple[str, list | None]:
+    async def _one(acc_id: str) -> tuple[str, list[Any] | None]:
         try:
             return acc_id, await client.account_activities(acc_id)
         except CyberArkError:

@@ -141,3 +141,27 @@ def test_rbac_sin_ningun_tenant_no_puede_ni_leer(env):
     env["app"].dependency_overrides[current_operator] = lambda: env["no_tenant"]
     r = env["client"].get("/knowledge-base")
     assert r.status_code == 403
+
+
+def test_byte_nulo_se_rechaza_con_422(env):
+    # Postgres no acepta \x00: antes era un 500 (pentest 2026-10-21)
+    for campo in ("title", "cause", "source_url"):
+        r = env["client"].post("/knowledge-base", json=dict(ARTICLE, **{campo: "a\x00b"}))
+        assert r.status_code == 422, campo
+
+
+def test_source_url_demasiado_larga_se_rechaza_con_422(env):
+    r = env["client"].post("/knowledge-base", json=dict(ARTICLE, source_url="x" * 501))
+    assert r.status_code == 422
+
+
+def test_id_fuera_de_rango_se_rechaza_con_422(env):
+    # La PK es int4: un id mayor desbordaba en Postgres y terminaba en 500
+    # (pentest 2026-10-21). Ahora se rechaza en el borde.
+    for article_id in (0, 2**31, 99999999999999999999):
+        assert env["client"].get(f"/knowledge-base/{article_id}").status_code == 422, article_id
+        r = env["client"].put(f"/knowledge-base/{article_id}", json=ARTICLE)
+        assert r.status_code == 422, article_id
+        assert env["client"].delete(f"/knowledge-base/{article_id}").status_code == 422, article_id
+    # el máximo válido sigue llegando al handler (404 porque no existe)
+    assert env["client"].get(f"/knowledge-base/{2**31 - 1}").status_code == 404

@@ -15,7 +15,7 @@ const SECTION_HEADERS: Record<string, SectionKey> = {
 };
 
 // Encabezados que también cortan una sección en curso, aunque no nos
-// interese su contenido (si no están acá, su texto se pegaría a la
+// interese su contenido (si no están aquí, su texto se pegaría a la
 // sección anterior por error).
 const IGNORED_HEADERS = new Set([
   "issue / details",

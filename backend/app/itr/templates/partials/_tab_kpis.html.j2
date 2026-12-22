@@ -3,7 +3,7 @@
         <div class="kpi-hero">
           <div class="value {{ 'crit' if cpm_errors.accounts_with_failed_status else 'ok' }}">{{ cpm_errors.accounts_with_failed_status }}</div>
           <div class="label">Cuentas con fallo CPM</div>
-          <div class="delta">status "Failure"</div>
+          <div class="delta">en estado de falla</div>
         </div>
         <div class="kpi-hero">
           <div class="value ok">{{ account_activity.used_pct }}%</div>
@@ -27,20 +27,20 @@
       <div class="section-label">Cumplimiento y errores</div>
 
       <div class="card">
-        <h2>Errores de CPM (vía secretManagement.status)</h2>
+        <h2>Errores de CPM</h2>
         <div class="kpi-row">
-          <div class="kpi"><div class="value crit">{{ cpm_errors.accounts_with_failed_status }}</div><div class="label">Cuentas con status "Failure"</div></div>
+          <div class="kpi"><div class="value crit">{{ cpm_errors.accounts_with_failed_status }}</div><div class="label">Cuentas en estado de falla</div></div>
           <div class="kpi"><div class="value warn">{{ cpm_errors.active_retry }}</div><div class="label">Gestión automática activa (en reintento)</div></div>
           <div class="kpi"><div class="value">{{ cpm_errors.given_up }}</div><div class="label">Gestión automática deshabilitada (tras agotar reintentos)</div></div>
           <div class="kpi"><div class="value {{ 'warn' if compliance_breakdown.categories.DisableByCPM else 'ok' }}">{{ compliance_breakdown.categories.DisableByCPM }}</div><div class="label">Rotación deshabilitada por el CPM</div></div>
           <div class="kpi"><div class="value">{{ compliance_breakdown.categories.DisableByUser }}</div><div class="label">Gestión automática deshabilitada por un operador</div></div>
         </div>
-        <p class="card-subtitle">Motivo de deshabilitación (manualManagementReason)</p>
+        <p class="card-subtitle">Motivo de deshabilitación</p>
         <canvas id="cpmFailureReasonChart"></canvas>
       </div>
 
       <div class="card">
-        <h2>Estado de Cumplimiento (desglose aproximado)</h2>
+        <h2 title="Las categorías pueden solaparse: una misma cuenta puede estar en más de una.">Estado de Cumplimiento (desglose por motivo)</h2>
         <canvas id="complianceBreakdownChart"></canvas>
       </div>
 
@@ -57,24 +57,24 @@
             <thead>
               <tr>
                 <th data-type="text">Nombre de Plataforma</th>
-                <th data-type="text">AutoChange</th>
+                <th data-type="text" title="AutoChange">Rotación automática</th>
                 <th data-type="num">Cuentas</th>
-                <th data-type="num">Compliant</th>
-                <th data-type="num">InactivePlatform</th>
-                <th data-type="num">InvalidPlatform</th>
-                <th data-type="num">LastChangeExp</th>
-                <th data-type="num">DisableByUser</th>
-                <th data-type="num">DisableByCPM</th>
-                <th data-type="num">NoCPMOnSafe</th>
-                <th data-type="num" title="secretManagement.status = 'failed' (igual que el rojo en PVWA)">CPMFailure</th>
-                <th data-type="num">NeverManaged</th>
+                <th data-type="num" title="Compliant">Cumple</th>
+                <th data-type="num" title="InactivePlatform">Plataforma inactiva</th>
+                <th data-type="num" title="InvalidPlatform">Plataforma inválida</th>
+                <th data-type="num" title="LastChangeExp: el último cambio superó la política de la plataforma">Cambio vencido</th>
+                <th data-type="num" title="DisableByUser">Deshabilitada por un operador</th>
+                <th data-type="num" title="DisableByCPM">Deshabilitada por el CPM</th>
+                <th data-type="num" title="NoCPMOnSafe">Safe sin CPM</th>
+                <th data-type="num" title="CPMFailure: el último intento del CPM falló (igual que el rojo en el PVWA)">Falla del CPM</th>
+                <th data-type="num" title="NeverManaged">Nunca gestionada</th>
               </tr>
             </thead>
             <tbody>
               {% for r in compliance_by_platform %}
               <tr>
                 <td>{{ r.platform_name }}</td>
-                <td>{{ r.auto_change }}</td>
+                <td>{{ r.auto_change | estado }}</td>
                 <td>{{ r.accounts }}</td>
                 <td class="ok">{{ r.compliant }}</td>
                 <td>{{ r.inactive_platform }}</td>
@@ -125,7 +125,7 @@
           <div class="kpi"><div class="value {{ 'warn' if concurrent_sessions.off_hours_pct >= 30 else 'ok' }}">{{ concurrent_sessions.off_hours_pct }}%</div><div class="label">Fuera de horario</div></div>
           <div class="kpi"><div class="value">{{ concurrent_sessions.off_hours_count }}</div><div class="label">Sesiones</div></div>
         </div>
-        <p class="muted" title="Fuera de lunes a viernes 08:00-18:00 UTC, calculado con la hora de inicio de cada sesión. No hay timezone configurada por cliente todavía, así que en tenants fuera de UTC hay que leerlo con ese corrimiento en mente.">Horario laboral asumido: Lun-Vie 08:00-18:00 UTC.</p>
+        <p class="muted" title="Fuera de lunes a viernes 08:00-18:00, calculado con la hora de inicio de cada sesión en hora de {{ report_tz_label }}.">Horario laboral asumido: Lun-Vie 08:00-18:00 (hora de {{ report_tz_label }}).</p>
       </div>
 
       <div class="card">

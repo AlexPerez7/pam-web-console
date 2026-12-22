@@ -8,6 +8,7 @@ docs/specs/setup-connector-management.md.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 # Mismo criterio que `analyze_connectors` de ITR (app/itr/analysis.py).
 STATUS_OK = frozenset({"Active", "Initializing", "Downloaded"})
@@ -30,7 +31,7 @@ def _metric(value: object) -> float | None:
     return value
 
 
-def pool_names(pools: list[dict]) -> dict[str, str]:
+def pool_names(pools: list[dict[str, Any]]) -> dict[str, str]:
     """`poolId -> nombre` a partir de la lista cruda de pools."""
     out: dict[str, str] = {}
     for p in pools:
@@ -40,7 +41,7 @@ def pool_names(pools: list[dict]) -> dict[str, str]:
     return out
 
 
-def _pool_membership(pools: list[dict]) -> dict[str, str]:
+def _pool_membership(pools: list[dict[str, Any]]) -> dict[str, str]:
     """`connectorId -> poolId` si el endpoint de pools trae sus miembros (el
     campo exacto no está confirmado: se prueba `connectors` y `connectorIds`,
     como ids sueltos o como objetos con `connectorId`/`id`)."""
@@ -61,7 +62,7 @@ def _scalar(v: object) -> bool:
     return isinstance(v, str | int | float | bool) and v != ""
 
 
-def _details(conn: dict) -> dict[str, str]:
+def _details(conn: dict[str, Any]) -> dict[str, str]:
     """Campos escalares del conector (host aplanado como `host.*`), para la
     pestaña "Detalles". Se muestran tal cual vienen de la API: así se ve
     cualquier campo que la fila no mapee (ej. el heartbeat)."""
@@ -76,7 +77,9 @@ def _details(conn: dict) -> dict[str, str]:
     return out
 
 
-def connector_row(conn: dict, names: dict[str, str], membership: dict[str, str]) -> dict:
+def connector_row(
+    conn: dict[str, Any], names: dict[str, str], membership: dict[str, str]
+) -> dict[str, Any]:
     host = conn.get("host") or {}
     connector_id = conn.get("connectorId") or conn.get("id") or ""
     components = conn.get("components") or []
@@ -121,13 +124,17 @@ def connector_row(conn: dict, names: dict[str, str], membership: dict[str, str])
     }
 
 
-def connector_rows(connectors: list[dict], pools: list[dict]) -> list[dict]:
+def connector_rows(
+    connectors: list[dict[str, Any]], pools: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     names = pool_names(pools)
     membership = _pool_membership(pools)
     return [connector_row(c, names, membership) for c in connectors]
 
 
-def pool_rows(pools: list[dict], connectors: list[dict]) -> list[dict]:
+def pool_rows(
+    pools: list[dict[str, Any]], connectors: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """Un pool con los conectores que lo referencian (por el conector o por
     la lista de miembros del propio pool)."""
     names = pool_names(pools)
@@ -150,7 +157,7 @@ def pool_rows(pools: list[dict], connectors: list[dict]) -> list[dict]:
     return out
 
 
-def sia_row(conn: dict) -> dict:
+def sia_row(conn: dict[str, Any]) -> dict[str, Any]:
     # Nombres reales de SIA Connector API (`id`/`hostName`/`hostIp`),
     # confirmados contra Globex; ver `analyze_sia_connectors` de ITR.
     return {

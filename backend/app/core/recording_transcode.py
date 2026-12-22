@@ -163,7 +163,7 @@ def to_mp4(raw_avi: bytes) -> bytes:
     )
     decode_proc.stdout.close()  # el fd queda en manos de ffmpeg; ver docs de Popen sobre pipes
 
-    # El write de stdin_data NO puede ser síncrono acá: con una grabación real
+    # El write de stdin_data NO puede ser síncrono aquí: con una grabación real
     # (varios cientos de KB/MB de frames comprimidos, más que el buffer de un
     # pipe de Linux) este write se bloquea esperando que scpr_decode lea, que
     # a su vez se bloquea escribiendo a ffmpeg, que a su vez se bloquea

@@ -34,7 +34,7 @@ type Tab = "resumen" | "configuracion" | "json";
 type Action = "duplicate" | "activate" | "delete" | null;
 
 /** Nombres legibles de los campos conocidos de `GET /API/Platforms`. Lo que
- *  no esté acá se muestra igual, con la clave "humanizada" — CyberArk suma
+ *  no esté aquí se muestra igual, con la clave "humanizada" — CyberArk suma
  *  campos según la versión y no queremos esconder ninguno. */
 const LABELS: Record<string, string> = {
   // general
@@ -231,13 +231,13 @@ export function PlatformDetailPanel({
         <SheetTitle className="sr-only">{heading}</SheetTitle>
         {platform && (
           <>
-            <div className="sticky top-0 z-10 flex flex-col gap-3 bg-card px-6 pb-0 pt-6">
-              <div className="flex items-center gap-1.5 pr-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="z-10 flex flex-col gap-3 bg-card px-4 pb-0 pt-4 md:sticky md:top-0 md:px-6 md:pt-6">
+              <div className="flex items-center gap-1.5 pr-10 text-xs md:pr-8 font-semibold uppercase tracking-wide text-muted-foreground">
                 <Layers className="size-3.5 shrink-0" />
                 Plataforma · {(t.data?.name ?? tenant).toString().toUpperCase()}
               </div>
 
-              <div className="flex flex-col gap-1 pr-8">
+              <div className="flex flex-col gap-1 pr-10 md:pr-8">
                 <h1 className="text-[21px] font-bold leading-tight text-balance break-words text-navy-900">
                   {heading}
                 </h1>
@@ -335,7 +335,7 @@ export function PlatformDetailPanel({
               )}
 
               <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
-                <TabsList>
+                <TabsList className="max-w-full overflow-x-auto">
                   <TabsTrigger value="resumen">Resumen</TabsTrigger>
                   <TabsTrigger value="configuracion">Configuración</TabsTrigger>
                   <TabsTrigger value="json">JSON</TabsTrigger>
@@ -343,7 +343,7 @@ export function PlatformDetailPanel({
               </Tabs>
             </div>
 
-            <div className="flex flex-col gap-4 px-6 py-5">
+            <div className="flex flex-col gap-4 px-4 py-4 md:px-6 md:py-5">
               {tab === "resumen" && (
                 <>
                   <Card icon={<RefreshCw className="size-3.5" />} title="Política del CPM">
@@ -426,7 +426,7 @@ export function PlatformDetailPanel({
                 >
                   <pre
                     className={cn(
-                      "max-h-[60vh] overflow-auto p-4 text-[11px] leading-relaxed",
+                      "max-h-[60dvh] overflow-auto p-4 text-[11px] leading-relaxed",
                       "font-mono text-foreground",
                     )}
                   >

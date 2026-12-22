@@ -24,11 +24,11 @@ interface InfraFile {
 const OPTIONAL_TABS: { id: string; label: string }[] = [
   { id: "overview", label: "Resumen" },
   { id: "components", label: "Componentes" },
-  { id: "users", label: "Users" },
+  { id: "users", label: "Usuarios" },
   { id: "safes", label: "Safes" },
-  { id: "platforms", label: "Platforms" },
-  { id: "accounts", label: "Accounts" },
-  { id: "kpis", label: "KPI's" },
+  { id: "platforms", label: "Plataformas" },
+  { id: "accounts", label: "Cuentas" },
+  { id: "kpis", label: "KPIs" },
   { id: "findings", label: "Hallazgos" },
   { id: "infra", label: "Infraestructura" },
 ];
@@ -152,6 +152,7 @@ function InfraFilesSection({ tenant }: { tenant: string }) {
  *  lectura, no toca CyberArk). Pestañas a incluir y caché de datos crudos
  *  son opt-in, calcados de `generate_report.py`/`cache_utils.py` de ITR. */
 export function ItrReportSection({ tenant }: { tenant: string }) {
+  const qc = useQueryClient();
   const [reason, setReason] = useState("");
   const [includeSessions, setIncludeSessions] = useState(false);
   const [excludedTabs, setExcludedTabs] = useState<Set<string>>(new Set());
@@ -193,6 +194,7 @@ export function ItrReportSection({ tenant }: { tenant: string }) {
       });
       saveBlob(blob, filename);
       setDone(true);
+      qc.invalidateQueries({ queryKey: ["itr-runs"] });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -209,7 +211,7 @@ export function ItrReportSection({ tenant }: { tenant: string }) {
             <p className="text-sm font-semibold">Reporte ITR</p>
             <p className="text-xs text-muted-foreground">
               Genera el reporte completo (Resumen, Compliance, Errores de CPM, Componentes,
-              Safes, Platforms, Accounts, Users, KPI's, Licencias, Connector Management y SIA
+              Safes, Plataformas, Cuentas, Usuarios, KPIs, Licencias, Connector Management y SIA
               Connectors) como un único archivo HTML listo para compartir con el cliente. Puede
               tardar 1-2 minutos en un tenant grande.
             </p>
@@ -277,7 +279,9 @@ export function ItrReportSection({ tenant }: { tenant: string }) {
         </label>
 
         {error && <Alert variant="destructive">{error}</Alert>}
-        {done && <Alert variant="success">Descargado.</Alert>}
+        {done && <Alert variant="success">
+            Descargado y guardado en la pestaña Guardados (como Manual).
+          </Alert>}
 
         <div>
           <Button variant="default" size="sm" onClick={run} disabled={downloading}>

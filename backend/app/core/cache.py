@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 import redis.asyncio as aioredis
 
@@ -31,7 +32,7 @@ def _redis() -> aioredis.Redis:
     return _client
 
 
-async def get_json(key: str) -> dict | None:
+async def get_json(key: str) -> dict[str, Any] | None:
     try:
         raw = await _redis().get(key)
     except Exception as e:  # Redis caído / red / etc. — degradar, no romper
@@ -45,7 +46,7 @@ async def get_json(key: str) -> dict | None:
         return None
 
 
-async def set_json(key: str, value: dict, ttl: int) -> None:
+async def set_json(key: str, value: dict[str, Any], ttl: int) -> None:
     try:
         await _redis().set(key, json.dumps(value, default=str), ex=ttl)
     except Exception as e:

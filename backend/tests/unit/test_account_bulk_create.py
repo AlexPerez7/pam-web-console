@@ -101,7 +101,7 @@ async def env(session, monkeypatch):
     fake = FakeClient(missing_safes={"NoExiste"})
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(writes_mod, "tenant_client", fake_tc)

@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { lazy } from "react";
+import { lazy, useEffect } from "react";
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Shell } from "@/components/AppShell";
+import { OfflineScreen } from "@/components/PwaStatus";
 import { api } from "@/lib/api";
+import { useServerReachable } from "@/lib/connection";
+import { pageTitle } from "@/lib/pageTitles";
 import { roleAtLeast } from "@/lib/roles";
 import type { TenantSummary } from "@/lib/types";
 import { useAuth } from "./lib/auth";
@@ -30,6 +33,7 @@ const SiaStrongAccountDetail = lazy(() => import("./pages/SiaStrongAccountDetail
 const SetupConnectorPools = lazy(() => import("./pages/SetupConnectorPools"));
 const SetupConnectorDetail = lazy(() => import("./pages/SetupConnectorDetail"));
 const SetupConnectors =lazy(() => import("./pages/SetupConnectors"));
+const Alerts = lazy(() => import("./pages/Alerts"));
 const Approvals = lazy(() => import("./pages/Approvals"));
 const Audit = lazy(() => import("./pages/Audit"));
 const Campaigns = lazy(() => import("./pages/Campaigns"));
@@ -42,11 +46,15 @@ const Discovery = lazy(() =>
 const IdentityRoles = lazy(() => import("./pages/IdentityRoles"));
 const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 const KnowledgeBaseArticle = lazy(() => import("./pages/KnowledgeBaseArticle"));
+const Privacy = lazy(() => import("./pages/Privacy"));
+const NotFound = lazy(() => import("./pages/NotFound"));
 const Operators = lazy(() => import("./pages/Operators"));
 const Platforms = lazy(() => import("./pages/Platforms"));
 const Recordings = lazy(() => import("./pages/Recordings"));
 const Reports = lazy(() => import("./pages/Reports"));
 const Safes = lazy(() => import("./pages/Safes"));
+const Itr = lazy(() => import("./pages/Itr"));
+const PsmBalance = lazy(() => import("./pages/PsmBalance"));
 const Search = lazy(() => import("./pages/Search"));
 const Sessions = lazy(() => import("./pages/Sessions"));
 const SsoUsers = lazy(() => import("./pages/SsoUsers"));
@@ -56,13 +64,17 @@ const Troubleshooting = lazy(() => import("./pages/Troubleshooting"));
 
 function Protected({ children }: { children: ReactNode }) {
   const { operator, loading } = useAuth();
+  const reachable = useServerReachable();
   const loc = useLocation();
   if (loading)
     return (
-      <div className="flex h-screen items-center justify-center">
+      <div className="flex h-dvh items-center justify-center">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     );
+  // sin servidor no se sabe si hay sesión: mandar al login confundiría
+  // (docs/specs/pwa.md, tanda 2)
+  if (!operator && !reachable) return <OfflineScreen />;
   if (!operator) return <Navigate to="/login" state={{ from: loc }} replace />;
   if (operator.must_change_password && loc.pathname !== "/account")
     return <Navigate to="/account" replace />;
@@ -71,7 +83,7 @@ function Protected({ children }: { children: ReactNode }) {
 
 function AdminOnly({ children }: { children: ReactNode }) {
   const { operator } = useAuth();
-  if (operator?.role !== "platform_admin") return <Navigate to="/" replace />;
+  if (!roleAtLeast(operator?.role, "platform_admin")) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -82,7 +94,7 @@ function TenantAdminOnly({ children }: { children: ReactNode }) {
     queryFn: () => api<TenantSummary[]>("/tenants"),
     enabled: !!operator,
   });
-  if (operator?.role === "platform_admin") return <>{children}</>;
+  if (roleAtLeast(operator?.role, "platform_admin")) return <>{children}</>;
   if (q.isLoading)
     return (
       <div className="flex h-40 items-center justify-center">
@@ -100,9 +112,14 @@ function Page({ children, admin }: { children: ReactNode; admin?: boolean }) {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.title = pageTitle(pathname);
+  }, [pathname]);
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/privacy" element={<Privacy />} />
       <Route path="/" element={<Page><Accounts /></Page>} />
       <Route path="/safes" element={<Page><Safes /></Page>} />
       <Route path="/platforms" element={<Page><Platforms /></Page>} />
@@ -135,10 +152,24 @@ export default function App() {
       <Route path="/setup/connector-pools" element={<Page><SetupConnectorPools /></Page>} />
       <Route path="/troubleshooting" element={<Page><Troubleshooting /></Page>} />
       <Route path="/campaigns" element={<Page><Campaigns /></Page>} />
+      <Route path="/alerts" element={<Page><Alerts /></Page>} />
       <Route path="/approvals" element={<Page><Approvals /></Page>} />
       <Route path="/knowledge-base" element={<Page><KnowledgeBase /></Page>} />
       <Route path="/knowledge-base/:id" element={<Page><KnowledgeBaseArticle /></Page>} />
       <Route path="/reports" element={<Page><Reports /></Page>} />
+      <Route path="/reports/itr" element={<Page><Itr /></Page>} />
+      <Route
+        path="/psm-balance"
+        element={
+          <Protected>
+            <TenantAdminOnly>
+              <Shell>
+                <PsmBalance />
+              </Shell>
+            </TenantAdminOnly>
+          </Protected>
+        }
+      />
       <Route
         path="/backups"
         element={
@@ -166,7 +197,7 @@ export default function App() {
       <Route path="/account" element={<Page><Account /></Page>} />
       <Route path="/tenants" element={<Page admin><Tenants /></Page>} />
       <Route path="/operators" element={<Page admin><Operators /></Page>} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Page><NotFound /></Page>} />
     </Routes>
   );
 }

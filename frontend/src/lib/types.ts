@@ -12,7 +12,8 @@ export type OperatorRole =
   | "operator"
   | "approver"
   | "tenant_admin"
-  | "platform_admin";
+  | "platform_admin"
+  | "super_admin";
 
 export const OPERATOR_ROLES: OperatorRole[] = [
   "viewer",
@@ -20,6 +21,7 @@ export const OPERATOR_ROLES: OperatorRole[] = [
   "approver",
   "tenant_admin",
   "platform_admin",
+  "super_admin",
 ];
 
 export interface Assignment {
@@ -64,7 +66,8 @@ export type OperatorRoleName =
   | "operator"
   | "approver"
   | "tenant_admin"
-  | "platform_admin";
+  | "platform_admin"
+  | "super_admin";
 
 export interface TenantSummary {
   id: string;
@@ -87,7 +90,7 @@ export interface TenantSummary {
 export interface DryRunResult {
   dry_run: true;
   /** ejecutar deja una solicitud pendiente de aprobación en vez de aplicar
-   *  (Fase 3 sin platform_admin, ver docs/specs/dual-approval.md) */
+   *  (Fase 3 sin platform_admin, ver docs/specs/done/dual-approval.md) */
   requires_approval?: boolean;
   /** aprobando: ¿el plan recalculado coincide con el solicitado? */
   approval_matches?: boolean | null;
@@ -216,6 +219,125 @@ export interface PlatformBulkPsmExecuteResponse {
   total: number;
   updated: Array<{ platform_id: string }>;
   failed: Array<{ platform_id: string; error: string }>;
+}
+
+/** Balance de carga entre PSM (`POST /tenants/{id}/psm-balance`) — ver
+ *  `app.api.psm_balance` y `docs/specs/done/psm-balance.md`. */
+export type PsmBalanceMetric = "accounts" | "sessions";
+
+export interface PsmBalancePlatform {
+  platform_id: string;
+  psm_server_id: string;
+  accounts: number;
+  sessions: number | null;
+}
+
+export interface PsmBalancePsm {
+  psm_server_id: string;
+  platforms: number;
+  accounts: number;
+  accounts_pct: number;
+  sessions: number | null;
+  sessions_pct: number | null;
+}
+
+export interface PsmBalancePlan {
+  platforms: PsmBalancePlatform[];
+  moved: number;
+  resulting_pct: number;
+}
+
+export interface PsmBalanceSuggestion {
+  status: "ok" | "no_pool" | "already_at_target" | "no_candidates";
+  source: string;
+  target: string;
+  metric: PsmBalanceMetric;
+  target_percent: number;
+  source_count: number;
+  target_count: number;
+  pool: number;
+  current_target_pct: number;
+  needed: number;
+  picked: PsmBalancePlan | null;
+  alternative: PsmBalancePlan | null;
+}
+
+export interface PsmBalanceResponse {
+  tenant: string;
+  metric: PsmBalanceMetric;
+  total_accounts: number;
+  total_sessions: number | null;
+  by_psm: PsmBalancePsm[];
+  by_platform: PsmBalancePlatform[];
+  warnings: string[];
+  available_psm: string[];
+  suggestion: PsmBalanceSuggestion | null;
+}
+
+/** Agregar el mismo miembro a varias safes (safe.member.add.bulk) — ver
+ *  SafeMemberBulkAddDialog.tsx y app.api.writes.safe_member_bulk_add. */
+export interface SafeMemberBulkRowResult {
+  safe_id: string;
+  ok: boolean;
+  diff?: Array<{ field: string; from: unknown; to: unknown }>;
+  warnings?: string[];
+  error?: string;
+}
+
+export interface SafeMemberBulkPreviewResponse {
+  total: number;
+  valid: number;
+  invalid: number;
+  rows: SafeMemberBulkRowResult[];
+}
+
+export interface SafeMemberBulkExecuteResponse {
+  total: number;
+  added: Array<{ safe_id: string }>;
+  failed: Array<{ safe_id: string; error: string }>;
+}
+
+/** Copiar las membresías directas de un usuario a otros. Ver
+ *  `docs/specs/safe-member-copy.md`, SafeMemberCopyDialog.tsx y
+ *  app.api.writes.safe_member_copy(_preview). */
+export type SafeMemberCopyStatus = "ok" | "same" | "different" | "expired";
+
+export interface SafeMemberCopyRow {
+  safe_id: string;
+  safe_name: string;
+  target: string;
+  status: SafeMemberCopyStatus;
+  ok: boolean;
+  diff: Array<{ field: string; from: unknown; to: unknown }>;
+  warnings: string[];
+  message: string | null;
+}
+
+export interface SafeMemberCopyPreviewResponse {
+  source_member: string;
+  targets: string[];
+  total: number;
+  valid: number;
+  skipped: number;
+  cap: number;
+  over_cap: boolean;
+  direct: Array<{
+    safe_id: string;
+    safe_name: string;
+    permissions: string[];
+    expiration: number | null;
+    admin: boolean;
+  }>;
+  inherited: Array<{ safe_id: string; safe_name: string; via: string[] }>;
+  rows: SafeMemberCopyRow[];
+  warnings: string[];
+}
+
+export interface SafeMemberCopyExecuteResponse {
+  total: number;
+  added: Array<{ safe_id: string; target: string }>;
+  skipped: Array<{ safe_id: string; target: string; reason: string }>;
+  failed: Array<{ safe_id: string; target: string; error: string }>;
 }
 
 /** Fase 4 — cuenta pendiente descubierta por CyberArk Discovery (Gen2,
@@ -562,7 +684,7 @@ export interface AleroApplicationRef {
 }
 
 /** Detalle completo de un vendor (`GET /tenants/{t}/alero-vendors/{id}`),
- *  más rico que `AleroVendorRow` de la lista — `roles` acá viene resuelto
+ *  más rico que `AleroVendorRow` de la lista — `roles` aquí viene resuelto
  *  desde `groups` (nombres, no el string plano `idaptiveRoles` de la
  *  lista), y `applications` con site/application ya resueltos a nombre. */
 export interface AleroVendorDetail {
@@ -812,7 +934,7 @@ export interface MemberSearchResult {
   name: string;
   displayName: string;
   email: string;
-  kind: "user" | "group";
+  kind: "user" | "group" | "role";
   source: string;
   searchIn: string;
   alreadyMember: boolean;
@@ -838,6 +960,25 @@ export interface AccountBackup {
 
 export interface AccountBackupsResponse {
   backups: AccountBackup[];
+}
+
+/** Copia previa a una operación destructiva (`safe.delete`, `safe.member.remove`,
+ *  `safe.member.update`). Ver docs/specs/snapshot-antes-de-destructivas.md. */
+export interface ObjectSnapshot {
+  id: number;
+  kind: "safe.delete" | "safe.member.remove" | "safe.member.update";
+  target: string;
+  operator: string;
+  reason: string;
+  approval_id: string | null;
+  created_at: string;
+  expires_at: string;
+  restored_by: string | null;
+  restored_at: string | null;
+}
+
+export interface SnapshotsResponse {
+  snapshots: ObjectSnapshot[];
 }
 
 /** Fase 3: paquete de "Export Platform" guardado antes de borrar una
@@ -1010,12 +1151,14 @@ export interface SafeDefaultsResponse {
 export interface ReportParam {
   key: string;
   label: string;
-  type: "text" | "number" | "select" | "multiselect" | "user";
+  type: "text" | "number" | "select" | "multiselect" | "user" | "date";
   required: boolean;
   options: string[] | null;
   help: string | null;
   /** etiqueta legible por valor de `options` (multiselect/select) */
   option_labels?: Record<string, string> | null;
+  /** filtro opcional: va tras el botón "Filtros", junto a Ejecutar */
+  advanced?: boolean;
 }
 
 export interface ReportInfo {
@@ -1207,8 +1350,85 @@ export interface DashboardResponse {
   };
 }
 
+/** Alerta de Fase 5 (`AlertState`) — GET /alerts, docs/specs/alertas-pagina.md. */
+export interface AlertItem {
+  id: number;
+  rule: string;
+  tenant_id: string | null;
+  tenant_name: string | null;
+  target: string;
+  summary: string;
+  severity: "critical" | "warning" | "info";
+  detail: Record<string, unknown>;
+  opened_at: string;
+  last_notified_at: string;
+  resolved_at: string | null;
+  notify_count: number;
+  pending_notify: string | null;
+  /** Reconocimiento vigente (caduca a las 24 h), docs/specs/alertas-reconocer-silenciar.md */
+  acked_by: string | null;
+  acked_at: string | null;
+  ack_until: string | null;
+  /** Silencio vigente que cubre a la alerta (sin avisos a Teams hasta esa hora) */
+  silenced_until: string | null;
+  silence_id: number | null;
+}
+
+export interface AlertSilenceItem {
+  id: number;
+  rule: string;
+  tenant_id: string | null;
+  tenant_name: string | null;
+  /** null = todas las alertas de la regla en ese tenant */
+  target: string | null;
+  reason: string;
+  created_by: string;
+  created_at: string;
+  until: string;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
+  status: "active" | "expired" | "cancelled";
+}
+
+export interface AlertSilencesResponse {
+  count: number;
+  silences: AlertSilenceItem[];
+}
+
+export interface AlertsResponse {
+  count: number;
+  truncated: boolean;
+  alerts: AlertItem[];
+}
+
+/** Un ajuste del motor de alertas — GET /alerts/settings (corte 3 de
+ *  docs/specs/alertas-pagina.md). `overridden`: hay un valor guardado desde
+ *  la UI que pisa al del entorno (`default`). */
+export interface AlertSettingValue<T> {
+  value: T;
+  default: T;
+  overridden: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export type AlertThresholdKey =
+  | "approval_stale_hours"
+  | "renotify_after_hours"
+  | "stale_instance_days";
+
+export interface AlertSettingsResponse {
+  rules: string[];
+  thresholds: Record<AlertThresholdKey, { min: number; max: number }>;
+  settings: {
+    disabled_rules: AlertSettingValue<string[]>;
+    silent_rules: AlertSettingValue<string[]>;
+    vendor_ignored_keywords: AlertSettingValue<string[]>;
+  } & Record<AlertThresholdKey, AlertSettingValue<number>>;
+}
+
 /** Solicitud de aprobación de un segundo operador — ver
- *  docs/specs/dual-approval.md. */
+ *  docs/specs/done/dual-approval.md. */
 export interface ApprovalRequest {
   id: string;
   tenant_id: string;

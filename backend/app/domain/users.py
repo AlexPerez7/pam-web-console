@@ -12,7 +12,7 @@ from typing import Any
 from app.core.writeop import Plan
 
 
-def plan_user_activate(current: dict, _changes: dict) -> Plan:
+def plan_user_activate(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = objeto de Get User Details. Reactiva un usuario suspendido
     por intentos fallidos de login."""
     username = current.get("username") or current.get("userName") or "el usuario"
@@ -49,7 +49,7 @@ def plan_user_activate(current: dict, _changes: dict) -> Plan:
 # Confirmar este casing contra Globex antes de dar la spec por cerrada.
 
 # campos editables de un usuario existente (Update User, Gen2). `username`
-# no se edita por acá (es el identificador).
+# no se edita por aquí (es el identificador).
 _USER_UPDATE_FIELDS = ("first_name", "last_name", "change_pass_on_next_logon")
 
 
@@ -66,10 +66,10 @@ def build_user_create_body(changes: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
-def plan_user_create(_current: dict, changes: dict[str, Any]) -> Plan:
+def plan_user_create(_current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`_current` no se usa (es una alta) — firma uniforme con el resto de
     `build_plan`. El `initial_password` NUNCA aparece en el diff."""
-    diff: list[dict] = [{"field": "usuario", "from": None, "to": changes["username"]}]
+    diff: list[dict[str, Any]] = [{"field": "usuario", "from": None, "to": changes["username"]}]
     if changes.get("first_name"):
         diff.append({"field": "nombre", "from": None, "to": changes["first_name"]})
     if changes.get("last_name"):
@@ -85,7 +85,7 @@ def plan_user_create(_current: dict, changes: dict[str, Any]) -> Plan:
     return Plan(patch=[], diff=diff, warnings=[], object_count=1, effect=effect)
 
 
-def build_user_update_body(current: dict, changes: dict[str, Any]) -> dict[str, Any]:
+def build_user_update_body(current: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     """Cuerpo de `PUT /api/Users/{id}` — no está confirmado si acepta un
     PUT parcial o exige el objeto completo (a diferencia de Update
     Account/Safe, ya verificados); por las dudas, parte del estado actual
@@ -109,7 +109,7 @@ def build_user_update_body(current: dict, changes: dict[str, Any]) -> dict[str, 
     return body
 
 
-def build_user_update_plan(current: dict, changes: dict[str, Any]) -> Plan:
+def build_user_update_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = objeto de Get User Details. Diff sólo de lo que cambia
     realmente contra el valor actual."""
     personal = current.get("personalDetails") or {}
@@ -123,7 +123,7 @@ def build_user_update_plan(current: dict, changes: dict[str, Any]) -> Plan:
         "last_name": "apellido",
         "change_pass_on_next_logon": "cambiar contraseña en el próximo login",
     }
-    diff: list[dict] = []
+    diff: list[dict[str, Any]] = []
     for field in _USER_UPDATE_FIELDS:
         if field not in changes:
             continue
@@ -138,7 +138,7 @@ def build_user_update_plan(current: dict, changes: dict[str, Any]) -> Plan:
     return Plan(patch=[], diff=diff, warnings=[], object_count=1, effect=effect)
 
 
-def build_user_delete_plan(current: dict, _changes: dict) -> Plan:
+def build_user_delete_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = objeto de Get User Details. `confirm_phrase` = el
     `username` real. Sin backup — a diferencia de `account.delete`, un
     usuario del Vault no tiene un secreto que preservar; el `before` del
@@ -146,7 +146,7 @@ def build_user_delete_plan(current: dict, _changes: dict) -> Plan:
     documentado para el resto de Fase 3, ver `docs/PLAN.md §7`)."""
     username = str(current.get("username") or "")
     personal = current.get("personalDetails") or {}
-    diff: list[dict] = [{"field": "usuario", "from": username, "to": None}]
+    diff: list[dict[str, Any]] = [{"field": "usuario", "from": username, "to": None}]
     if personal.get("firstName") or personal.get("lastName"):
         name = f"{personal.get('firstName') or ''} {personal.get('lastName') or ''}".strip()
         diff.append({"field": "nombre", "from": name, "to": None})

@@ -138,6 +138,12 @@ gira alrededor de contener ese radio de impacto (ver
   alerta (componente caído, aprobación pendiente) hacia Microsoft Teams,
   con severidad, debounce y heartbeat diario.
 - **Aprobación de un segundo operador** para las operaciones destructivas.
+- **Alertas en la consola:** página de alertas activas y resueltas, para
+  reconocerlas, silenciarlas y configurar el motor.
+- **Reporte de telemetría programado**, balance de PSM, licencias y actividad
+  de login, y alta o copia de miembros en varias safes.
+- **Copia previa** de safes y miembros antes de borrarlos, con restauración.
+- **Vista para celular** e instalación como PWA.
 
 ## Probar la demo
 
@@ -166,8 +172,9 @@ Requisitos: Docker con Compose.
 git clone https://github.com/AlexPerez7/pam-web-console.git
 cd pam-web-console
 cp .env.example .env
-# en .env: PAM_DEMO_MODE=true, POSTGRES_PASSWORD y
-#          PAM_SECRET_KEY (openssl rand -hex 32)
+# en .env: PAM_DEMO_MODE=true, POSTGRES_PASSWORD, PAM_APP_DB_PASSWORD,
+#          REDIS_API_PASSWORD, REDIS_WORKER_PASSWORD, REDIS_TOOLS_PASSWORD
+#          y PAM_SECRET_KEY (cada secreto con openssl rand -hex 32)
 docker compose up -d --build
 docker compose exec -it api python manage.py demo-setup   # tenants + operador "demo"
 ```

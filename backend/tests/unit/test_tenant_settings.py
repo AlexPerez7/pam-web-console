@@ -165,3 +165,56 @@ async def test_put_logo_ok_luego_get_y_delete(env):
     assert any(a.action == "tenant.logo.delete" and a.target == "lab" for a in rows2)
 
     assert env["client_as"](viewer).get("/tenants/lab/logo").status_code == 404
+
+
+# --- DELETE /tenants/{id}: sólo super_admin, tenant deshabilitado, confirmación ---
+
+
+async def test_delete_tenant_platform_admin_403(env):
+    op = await env["mk_operator"](OperatorRole.platform_admin)
+    r = env["client_as"](op).delete("/tenants/lab?confirm=lab")
+    assert r.status_code == 403
+
+
+async def test_delete_tenant_habilitado_409(env):
+    op = await env["mk_operator"](OperatorRole.super_admin)
+    r = env["client_as"](op).delete("/tenants/lab?confirm=lab")
+    assert r.status_code == 409
+    assert await env["session"].get(Tenant, "lab") is not None
+
+
+async def test_delete_tenant_confirmacion_invalida_400(env):
+    session = env["session"]
+    (await session.get(Tenant, "lab")).enabled = False
+    await session.flush()
+    op = await env["mk_operator"](OperatorRole.super_admin)
+    r = env["client_as"](op).delete("/tenants/lab?confirm=otro")
+    assert r.status_code == 400
+    assert await session.get(Tenant, "lab") is not None
+
+
+async def test_delete_tenant_ok_borra_asignaciones_y_audita(env):
+    session = env["session"]
+    (await session.get(Tenant, "lab")).enabled = False
+    viewer = await env["mk_operator"](OperatorRole.viewer, tenant_role=OperatorRole.viewer)
+    op = await env["mk_operator"](OperatorRole.super_admin)
+
+    r = env["client_as"](op).delete("/tenants/lab?confirm=lab")
+    assert r.status_code == 200
+
+    assert await session.get(Tenant, "lab") is None
+    quedan = (
+        (
+            await session.execute(
+                select(RoleAssignment).where(RoleAssignment.operator_id == viewer.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert quedan == []
+    ev = (
+        await session.execute(select(AuditLog).where(AuditLog.action == "tenant.delete"))
+    ).scalar_one()
+    assert ev.tenant_id == "lab"
+    assert ev.operator == op.username

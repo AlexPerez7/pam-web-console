@@ -1,7 +1,7 @@
 """tenants.alero_tenant_id: id de tenant de CyberArk Remote Access (Alero)
 -- gatea el espacio de nav "Alero" (nulo = el cliente no usa Remote
 Access). Las credenciales del service account (privado) viven en el
-secret store, no acá -- ver secrets/README.md y app/alero/client.py.
+secret store, no aquí -- ver secrets/README.md y app/alero/client.py.
 
 Revision ID: 0013
 Revises: 0012

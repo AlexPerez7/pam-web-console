@@ -24,8 +24,8 @@ def build_group_create_body(changes: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
-def plan_group_create(_current: dict, changes: dict[str, Any]) -> Plan:
-    diff: list[dict] = [{"field": "nombre", "from": None, "to": changes["group_name"]}]
+def plan_group_create(_current: dict[str, Any], changes: dict[str, Any]) -> Plan:
+    diff: list[dict[str, Any]] = [{"field": "nombre", "from": None, "to": changes["group_name"]}]
     if changes.get("description"):
         diff.append({"field": "descripción", "from": None, "to": changes["description"]})
     if changes.get("location"):
@@ -40,7 +40,7 @@ def build_group_update_body(group_id: str, changes: dict[str, Any]) -> dict[str,
     return {"id": group_id, "groupName": changes["group_name"]}
 
 
-def build_group_update_plan(current: dict, changes: dict[str, Any]) -> Plan:
+def build_group_update_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = objeto de `client.get_group(id)`. Sólo renombra —
     cualquier otro campo pedido se ignora, no lo soporta la API."""
     cur_name = str(current.get("groupName") or "")
@@ -56,12 +56,12 @@ def build_group_update_plan(current: dict, changes: dict[str, Any]) -> Plan:
 _GROUP_DELETE_FIELDS = (("groupName", "nombre"), ("description", "descripción"))
 
 
-def build_group_delete_plan(current: dict, _changes: dict) -> Plan:
+def build_group_delete_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = {"group": {...}} — ya validado sin miembros por el
-    `fetch` del endpoint (levanta 422 antes de llegar acá si tiene
+    `fetch` del endpoint (levanta 422 antes de llegar aquí si tiene
     miembros). `confirm_phrase` = `groupName`."""
     group = current.get("group") or {}
-    diff: list[dict] = [
+    diff: list[dict[str, Any]] = [
         {"field": label, "from": group.get(key), "to": None}
         for key, label in _GROUP_DELETE_FIELDS
         if group.get(key)
@@ -84,7 +84,7 @@ def group_member_body(changes: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
-def build_group_member_add_plan(current: dict, changes: dict[str, Any]) -> Plan:
+def build_group_member_add_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = objeto completo del grupo (para chequear duplicados)."""
     member_id = str(changes.get("member_id") or "").strip()
     member_type = str(changes.get("member_type") or "vault")
@@ -105,7 +105,7 @@ def build_group_member_add_plan(current: dict, changes: dict[str, Any]) -> Plan:
     return Plan(patch=[], diff=diff, warnings=warnings, object_count=1, effect=effect)
 
 
-def find_group_member(members: list, name: str) -> dict | None:
+def find_group_member(members: list[Any], name: str) -> dict[str, Any] | None:
     """Busca un miembro por nombre (case-insensitive) en
     `client.user_group_members(...)` — mismo patrón que `find_member` de
     `safes.py`."""
@@ -115,7 +115,7 @@ def find_group_member(members: list, name: str) -> dict | None:
     return None
 
 
-def build_group_member_remove_plan(current: dict, _changes: dict) -> Plan:
+def build_group_member_remove_plan(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = {"member": {...}} (ya resuelto por el `fetch`, ver
     `find_group_member`). `confirm_phrase` = el `memberName` real."""
     member = current["member"]

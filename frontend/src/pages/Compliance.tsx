@@ -62,11 +62,11 @@ const REASONS: { value: ComplianceReason; label: string; hint: string }[] = [
 
 function columns(showAge: boolean): Column<ComplianceAccountRow>[] {
   const cols: Column<ComplianceAccountRow>[] = [
-    { key: "name", header: "Nombre de cuenta", render: (a) => dash(a.name) },
-    { key: "userName", header: "Usuario", render: (a) => dash(a.userName) },
+    { key: "name", mobile: "title", header: "Nombre de cuenta", render: (a) => dash(a.name) },
+    { key: "userName", mobile: "subtitle", header: "Usuario", render: (a) => dash(a.userName) },
     { key: "address", header: "Address", render: (a) => dash(a.address) },
-    { key: "safeName", header: "Safe", render: (a) => dash(a.safeName) },
-    { key: "platformId", header: "Plataforma", render: (a) => dash(a.platformId) },
+    { key: "safeName", mobile: "meta", header: "Safe", render: (a) => dash(a.safeName) },
+    { key: "platformId", mobile: "meta", header: "Plataforma", render: (a) => dash(a.platformId) },
     {
       key: "lastModifiedTime",
       header: "Última modificación",
@@ -77,6 +77,7 @@ function columns(showAge: boolean): Column<ComplianceAccountRow>[] {
   if (showAge) {
     cols.push({
       key: "ageDays",
+      mobile: "meta",
       header: "Antigüedad",
       render: (a) => (a.ageDays == null ? "Nunca rotada" : `${a.ageDays} días`),
       sortValue: (a) => a.ageDays ?? Number.POSITIVE_INFINITY,
@@ -327,7 +328,7 @@ function candidateColumns(): Column<ComplianceAccountRow>[] {
  *  ("Automatic management disabled by the user"), así que no sirve para
  *  distinguir "pedido del cliente" de "olvidada" (caso real de Initech, ver
  *  docs/specs/compliance-exemptions.md) — por eso NO se excluyen solas, el
- *  operador confirma cuáles corresponden tildándolas acá. Cada una queda
+ *  operador confirma cuáles corresponden tildándolas aquí. Cada una queda
  *  auditada individualmente igual que si se cargara una por una. */
 function BulkExemptSection({ tenant }: { tenant: string }) {
   const qc = useQueryClient();
@@ -402,7 +403,7 @@ function BulkExemptSection({ tenant }: { tenant: string }) {
       <div className="flex items-start justify-between gap-3">
         <p className="max-w-2xl text-xs text-muted-foreground">
           Cuentas con gestión deshabilitada que hoy restan del % de Compliance, EXCLUYENDO las
-          que deshabilitó el CPM tras fallar (esas no se ofrecen acá — no son pedido del
+          que deshabilitó el CPM tras fallar (esas no se ofrecen aquí — no son pedido del
           cliente). Tilde sólo las que correspondan a este caso; no se puede inferir del dato de
           CyberArk sin confirmación humana.
         </p>
@@ -609,7 +610,7 @@ function ComplianceView({ tenant }: { tenant: string }) {
 
 /** Sección "Compliance" — qué cuentas concretas arrastran el % del
  *  Dashboard hacia abajo y por qué motivo (distinto del Dashboard, que
- *  sólo agrega). Se llega acá desde el KPI/desglose de Compliance del
+ *  sólo agrega). Se llega aquí desde el KPI/desglose de Compliance del
  *  Dashboard, con el motivo pre-seleccionado (`?reason=`), o directo por
  *  el nav. Sin caché propia — siempre trae el estado más fresco. */
 export default function Compliance() {

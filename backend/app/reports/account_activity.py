@@ -31,7 +31,7 @@ _COLUMNS = [
 
 def compute_account_activity(
     accounts: list[dict[str, Any]],
-    activities_by_id: dict[str, list | None],
+    activities_by_id: dict[str, list[Any] | None],
     *,
     now_epoch: int | None = None,
 ) -> list[dict[str, Any]]:

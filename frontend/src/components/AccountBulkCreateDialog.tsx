@@ -9,6 +9,7 @@ import { PlatformField } from "@/components/PlatformField";
 import { SafeField } from "@/components/SafeField";
 import { api, apiForm } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { roleAtLeast } from "@/lib/roles";
 import { parseBulkPasteBlocks, type ParsedPasteRow } from "@/lib/bulkPasteParse";
 import type {
@@ -19,6 +20,11 @@ import type {
 } from "@/lib/types";
 
 const MIN_REASON = 8;
+
+// Campos de las tarjetas de "Pegar filas" en celular (16 px los fija index.css)
+const CARD_LABEL = "text-xs font-medium text-muted-foreground";
+const CARD_INPUT =
+  "mt-1 h-10 w-full rounded-md border border-input bg-card px-2 text-sm font-normal text-foreground";
 
 function csvField(value: string): string {
   if (/[",\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
@@ -138,6 +144,8 @@ export function AccountBulkCreateDialog({
     staleTime: 5 * 60_000,
     enabled: mode === "paste",
   });
+
+  const isMobile = useIsMobile();
 
   const allowed = roleAtLeast(t.data?.my_role, "operator");
   if (!allowed) return null;
@@ -269,14 +277,14 @@ export function AccountBulkCreateDialog({
 
       <Sheet open={open} onOpenChange={(o) => !o && reset()}>
         <SheetContent
-          className="flex w-full flex-col gap-4 p-6"
           // Mismo criterio que AccountCreateWizard.tsx: panel grande hasta
           // el borde del sidebar, no un modal chico centrado -- con la
           // tabla de "Pegar filas" (5 columnas + selector de plataforma
-          // por fila) el ancho fijo de un Dialog cortaba los textos.
-          style={{ maxWidth: "min(calc(100vw - 14rem), 64rem)" }}
+          // por fila) el ancho fijo de un Dialog cortaba los textos. En
+          // celular, pantalla completa.
+          className="flex w-full max-w-full flex-col gap-4 p-4 md:max-w-[min(calc(100vw-14rem),64rem)] md:p-6"
         >
-          <SheetTitle>Alta masiva de cuentas</SheetTitle>
+          <SheetTitle className="pr-10 md:pr-0">Alta masiva de cuentas</SheetTitle>
 
           {done ? (
             <div className="flex flex-col gap-3">
@@ -290,7 +298,7 @@ export function AccountBulkCreateDialog({
                 </div>
               </Alert>
               {done.failed.length > 0 && (
-                <div className="max-h-96 overflow-y-auto rounded-lg border border-border">
+                <div className="overflow-x-auto rounded-lg border border-border md:max-h-96 md:overflow-y-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-border text-left text-muted-foreground">
@@ -302,7 +310,7 @@ export function AccountBulkCreateDialog({
                       {done.failed.map((f) => (
                         <tr key={f.row} className="border-t border-border">
                           <td className="px-3 py-1.5 font-medium">{f.row}</td>
-                          <td className="px-3 py-1.5 text-destructive">{f.error}</td>
+                          <td className="break-words px-3 py-1.5 text-destructive">{f.error}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -347,7 +355,7 @@ export function AccountBulkCreateDialog({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="self-start"
+                    className="self-stretch max-md:h-11 md:self-start"
                     onClick={downloadTemplate}
                   >
                     <Download className="size-3.5" />
@@ -367,7 +375,7 @@ export function AccountBulkCreateDialog({
 
                   <Button
                     size="sm"
-                    className="self-start"
+                    className="self-stretch max-md:h-11 md:self-start"
                     disabled={!file || loading}
                     onClick={doPreview}
                   >
@@ -402,7 +410,7 @@ export function AccountBulkCreateDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="self-start"
+                      className="self-stretch max-md:h-11 md:self-start"
                       onClick={doParsePaste}
                     >
                       Reconocer filas
@@ -419,7 +427,7 @@ export function AccountBulkCreateDialog({
 
                   {pasteRows.length > 0 && (
                     <>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                         <label className="text-xs font-medium text-muted-foreground">
                           Plataforma por defecto
                           <div className="mt-1 flex items-center gap-2">
@@ -465,17 +473,20 @@ export function AccountBulkCreateDialog({
                       </div>
                       <label className="text-xs font-medium text-muted-foreground">
                         Address por defecto
-                        <div className="mt-1 flex items-center gap-2">
+                        {/* en celular el campo va arriba y los dos botones
+                            debajo, mitad y mitad */}
+                        <div className="mt-1 flex flex-wrap items-center gap-2 md:flex-nowrap">
                           <input
                             value={defaultAddress}
                             onChange={(e) => setDefaultAddress(e.target.value)}
                             placeholder="ej. ARMZACVMAGNT01"
-                            className="h-9 flex-1 rounded-md border border-input bg-card px-2 text-sm font-normal text-foreground"
+                            className="h-10 w-full rounded-md border border-input bg-card px-2 text-sm font-normal text-foreground md:h-9 md:w-auto md:flex-1"
                           />
                           <Button
                             variant="outline"
                             size="sm"
                             type="button"
+                            className="flex-1 md:flex-none"
                             disabled={!defaultAddress.trim()}
                             onClick={() => applyDefaultAddress(true)}
                           >
@@ -485,6 +496,7 @@ export function AccountBulkCreateDialog({
                             variant="outline"
                             size="sm"
                             type="button"
+                            className="flex-1 md:flex-none"
                             disabled={!defaultAddress.trim()}
                             onClick={() => applyDefaultAddress(false)}
                           >
@@ -542,7 +554,7 @@ export function AccountBulkCreateDialog({
                         </>
                       )}
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-muted-foreground">
                           Revise/corrija antes de previsualizar
                         </span>
@@ -555,7 +567,103 @@ export function AccountBulkCreateDialog({
                           Mostrar contraseñas
                         </label>
                       </div>
-                      <div className="max-h-96 overflow-y-auto rounded-lg border border-border">
+                      {isMobile ? (
+                        // En celular la tabla (hasta 8 columnas editables) no
+                        // entra: una tarjeta por cuenta con los mismos campos,
+                        // sin scroll propio (el panel ya hace scroll).
+                        <ol className="flex flex-col gap-3">
+                          {pasteRows.map((r, i) => (
+                            <li
+                              key={i}
+                              className="flex flex-col gap-2 rounded-lg border border-border p-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-muted-foreground">
+                                  Cuenta {i + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => removePasteRow(i)}
+                                  aria-label={`Quitar fila ${i + 1}`}
+                                  className="-mr-2 -mt-2 flex size-11 items-center justify-center text-muted-foreground hover:text-destructive"
+                                >
+                                  <Trash2 className="size-4" />
+                                </button>
+                              </div>
+                              <label className={CARD_LABEL}>
+                                Address
+                                <input
+                                  value={r.address}
+                                  onChange={(e) => updatePasteRow(i, "address", e.target.value)}
+                                  className={CARD_INPUT}
+                                />
+                              </label>
+                              <label className={CARD_LABEL}>
+                                Usuario
+                                <input
+                                  value={r.userName}
+                                  onChange={(e) => updatePasteRow(i, "userName", e.target.value)}
+                                  className={CARD_INPUT}
+                                />
+                              </label>
+                              <label className={CARD_LABEL}>
+                                Contraseña
+                                <input
+                                  type={showSecrets ? "text" : "password"}
+                                  value={r.secret}
+                                  onChange={(e) => updatePasteRow(i, "secret", e.target.value)}
+                                  className={CARD_INPUT}
+                                />
+                              </label>
+                              {windowsFields && (
+                                <>
+                                  <label className={CARD_LABEL}>
+                                    Log On To
+                                    <input
+                                      value={r.logonTo}
+                                      onChange={(e) => updatePasteRow(i, "logonTo", e.target.value)}
+                                      placeholder={logonToFromAddress ? r.address : undefined}
+                                      className={CARD_INPUT}
+                                    />
+                                  </label>
+                                  <label className={CARD_LABEL}>
+                                    Remote machines
+                                    <textarea
+                                      value={r.remoteMachines}
+                                      onChange={(e) =>
+                                        updatePasteRow(i, "remoteMachines", e.target.value)
+                                      }
+                                      rows={3}
+                                      placeholder="Una por línea"
+                                      className={`${CARD_INPUT} h-auto resize-y py-1.5`}
+                                    />
+                                  </label>
+                                </>
+                              )}
+                              {/* Safe y plataforma son menús (botón + lista):
+                                  van con un rótulo aparte, no dentro de un
+                                  <label>, igual que en la tabla */}
+                              <div className={CARD_LABEL}>
+                                <span className="mb-1 block">Safe</span>
+                                <SafeField
+                                  tenant={tenant}
+                                  value={r.safeName}
+                                  onChange={(v) => updatePasteRow(i, "safeName", v)}
+                                />
+                              </div>
+                              <div className={CARD_LABEL}>
+                                <span className="mb-1 block">Plataforma</span>
+                                <PlatformField
+                                  tenant={tenant}
+                                  value={r.platformId}
+                                  onChange={(v) => updatePasteRow(i, "platformId", v)}
+                                />
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                      <div className="overflow-x-auto rounded-lg border border-border md:max-h-96 md:overflow-y-auto">
                         <table className="w-full text-xs">
                           <thead>
                             <tr className="border-b border-border text-left text-muted-foreground">
@@ -654,6 +762,7 @@ export function AccountBulkCreateDialog({
                           </tbody>
                         </table>
                       </div>
+                      )}
 
                       {(pasteRows.some((r) => !r.platformId) || pasteRows.some((r) => !r.safeName)) && (
                         <Alert variant="warning">
@@ -665,7 +774,7 @@ export function AccountBulkCreateDialog({
                       )}
                       <Button
                         size="sm"
-                        className="self-start"
+                        className="self-stretch max-md:h-11 md:self-start"
                         disabled={
                           pasteRows.length === 0 ||
                           pasteRows.some((r) => !r.platformId || !r.safeName) ||
@@ -688,7 +797,7 @@ export function AccountBulkCreateDialog({
                       {preview.valid} de {preview.total} válidas
                     </Badge>
                   </div>
-                  <div className="max-h-96 overflow-y-auto rounded-lg border border-border">
+                  <div className="overflow-x-auto rounded-lg border border-border md:max-h-96 md:overflow-y-auto">
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-border text-left text-muted-foreground">
@@ -701,7 +810,7 @@ export function AccountBulkCreateDialog({
                         {preview.rows.map((r) => (
                           <tr key={r.row} className="border-t border-border">
                             <td className="px-3 py-1.5 font-medium">{r.row}</td>
-                            <td className="px-3 py-1.5">{r.target ?? "—"}</td>
+                            <td className="break-all px-3 py-1.5">{r.target ?? "—"}</td>
                             <td className="px-3 py-1.5">
                               {r.ok ? (
                                 <Badge variant="success">OK</Badge>
@@ -729,7 +838,7 @@ export function AccountBulkCreateDialog({
                       </label>
                       <Button
                         size="sm"
-                        className="self-start"
+                        className="self-stretch max-md:h-11 md:self-start"
                         disabled={reason.trim().length < MIN_REASON || loading}
                         onClick={confirm}
                       >
@@ -745,7 +854,7 @@ export function AccountBulkCreateDialog({
             </div>
           )}
 
-          <div className="flex justify-end border-t border-border pt-4">
+          <div className="flex justify-end border-t border-border pt-4 max-md:*:w-full">
             <Button variant="ghost" onClick={reset}>
               {done ? "Cerrar" : "Cancelar"}
             </Button>

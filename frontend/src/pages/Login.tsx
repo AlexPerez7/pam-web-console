@@ -12,7 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import isotipo from "@/assets/brand/isotipo.svg";
 import { TotpInput } from "@/components/TotpInput";
 import { Alert } from "@/components/ui/alert";
@@ -213,7 +213,9 @@ export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
-  const [enroll, setEnroll] = useState<{ qr: string; secret: string } | null>(null);
+  const [enroll, setEnroll] = useState<{ qr: string; secret: string; uri: string } | null>(
+    null,
+  );
   const [copied, setCopied] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -235,7 +237,7 @@ export default function Login() {
       if (code) body.totp_code = code;
       const r = await api<LoginResponse>("/auth/login", { method: "POST", body, auth: false });
       if (r.status === "enroll") {
-        setEnroll({ qr: r.qr, secret: r.secret });
+        setEnroll({ qr: r.qr, secret: r.secret, uri: r.otpauth_uri });
         setPhase("enroll");
       } else if (r.status === "totp_required") {
         setPhase("totp");
@@ -286,7 +288,7 @@ export default function Login() {
     phase === "cred" ? "Iniciar sesión" : phase === "enroll" ? "Configure su doble factor" : "Verificación en dos pasos";
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex min-h-dvh bg-background">
       <BrandPanel />
 
       <main className="flex flex-1 flex-col">
@@ -387,6 +389,15 @@ export default function Login() {
                       <StepNumber n={2} />
                       <div className="flex flex-col gap-3">
                         <span>Escanee este código QR.</span>
+                        {/* en el celular no se puede escanear la propia pantalla:
+                            el enlace abre la app de autenticación con la cuenta
+                            lista para agregar (docs/specs/done/vista-mobile.md) */}
+                        <a
+                          href={enroll.uri}
+                          className="inline-flex h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground md:hidden"
+                        >
+                          Abrir en la app de autenticación
+                        </a>
                         <img
                           src={enroll.qr}
                           alt="Código QR para configurar la aplicación de autenticación"
@@ -458,7 +469,10 @@ export default function Login() {
               <p>
                 Sistema de uso restringido a operadores autorizados. Toda la actividad
                 queda registrada. Si olvidó su contraseña o perdió el acceso a su aplicación de
-                autenticación, pida a un administrador de PAM Web Console que la restablezca.
+                autenticación, pida a un administrador de PAM Web Console que la restablezca.{" "}
+                <Link to="/privacy" className="text-navy-700 underline">
+                  Qué se registra
+                </Link>
               </p>
             </div>
           </div>

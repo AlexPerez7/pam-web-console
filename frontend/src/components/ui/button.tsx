@@ -21,7 +21,10 @@ const buttonVariants = cva(
         default: "h-9 px-4 py-2",
         sm: "h-8 rounded-md px-3 text-xs",
         lg: "h-10 rounded-md px-6",
-        icon: "size-9",
+        // 44 × 44 px en celular (área de toque mínima). `max-md:` y no `md:` a
+        // propósito: un `className="size-8"` del llamador pisa el tamaño base
+        // (tailwind-merge), pero en el celular sigue midiendo 44 px.
+        icon: "size-9 max-md:size-11",
       },
     },
     defaultVariants: { variant: "default", size: "default" },

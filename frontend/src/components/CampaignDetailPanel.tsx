@@ -25,7 +25,7 @@ const STATUS_LABEL: Record<CampaignMemberRow["status"], string> = {
  *  guardado): cada apertura vuelve a resolver el estado de las cuentas
  *  miembro contra CyberArk. Click en una fila pendiente abre
  *  `TroubleshootingAccountPanel` (reusado) para remediar sin salir de
- *  acá. Ver docs/specs/done/rotation-campaigns.md. */
+ *  aquí. Ver docs/specs/done/rotation-campaigns.md. */
 export function CampaignDetailPanel({
   tenant,
   campaignId,

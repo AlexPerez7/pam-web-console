@@ -6,9 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
 import type { RevealResponse } from "@/lib/types";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { toast } from "@/components/ui/toast";
 
 const MIN_REASON = 8;
+/** en celular la contraseña se oculta sola: alguien puede estar mirando la
+ *  pantalla (decisión de 2026-10-13, docs/specs/done/vista-mobile.md) */
+const MOBILE_HIDE_AFTER_S = 10;
 
 interface Props {
   open: boolean;
@@ -32,20 +36,45 @@ interface Props {
 export function RevealPasswordDialog({ open, onClose, path, title, extraBody }: Props) {
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
+  const isMobile = useIsMobile();
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [autoHidden, setAutoHidden] = useState(false);
 
   const reveal = useMutation({
     mutationFn: () =>
       api<RevealResponse>(path, { method: "POST", body: { reason, ...extraBody } }),
+    onSuccess: () => {
+      setAutoHidden(false);
+      setSecondsLeft(isMobile ? MOBILE_HIDE_AFTER_S : null);
+    },
   });
 
   useEffect(() => {
     if (open) {
       setReason("");
       setCopied(false);
+      setSecondsLeft(null);
+      setAutoHidden(false);
       reveal.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // cuenta regresiva del celular: al llegar a 0 el valor sale del DOM; para
+  // verlo de nuevo hay que volver a revelar (otra entrada en el audit)
+  useEffect(() => {
+    if (secondsLeft === null) return;
+    if (secondsLeft <= 0) {
+      reveal.reset();
+      setSecondsLeft(null);
+      setCopied(false);
+      setAutoHidden(true);
+      return;
+    }
+    const id = setTimeout(() => setSecondsLeft((s) => (s === null ? null : s - 1)), 1000);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft]);
 
   async function copy() {
     if (!reveal.data) return;
@@ -69,6 +98,12 @@ export function RevealPasswordDialog({ open, onClose, path, title, extraBody }: 
 
         {!reveal.data ? (
           <>
+            {autoHidden && (
+              <Alert variant="info">
+                La contraseña se ocultó a los {MOBILE_HIDE_AFTER_S} s. Para verla de nuevo, vuelva
+                a revelarla.
+              </Alert>
+            )}
             <p className="text-sm text-muted-foreground">
               Queda auditado, con la razón y el operador.
             </p>
@@ -93,13 +128,18 @@ export function RevealPasswordDialog({ open, onClose, path, title, extraBody }: 
               <input
                 readOnly
                 value={reveal.data.password}
-                className="h-8 flex-1 rounded-md border border-input bg-muted px-2 font-mono text-sm"
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-muted px-2 font-mono text-sm max-md:h-11"
               />
-              <Button variant="outline" size="sm" onClick={copy}>
+              <Button variant="outline" size="sm" onClick={copy} className="max-md:h-11">
                 <Copy className="size-3.5" />
                 {copied ? "Copiado" : "Copiar"}
               </Button>
             </div>
+            {secondsLeft !== null && (
+              <span className="mt-1.5 block font-normal">
+                Se oculta en {secondsLeft} s
+              </span>
+            )}
           </label>
         )}
 

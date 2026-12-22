@@ -22,16 +22,17 @@ import csv
 import io
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import desc, false, func, or_, select
+from sqlalchemy import Select, desc, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import audit, audit_catalog, rbac
 from app.core.audit import verify_chain
 from app.core.csv_export import to_csv
 from app.core.deps import require_audit_reader, require_tenant_access
+from app.core.validation import MAX_DB_ID
 from app.db import get_session
 from app.models import ApprovalRequest, AuditLog, Operator
 
@@ -77,7 +78,7 @@ def _target_label(r: AuditLog) -> str | None:
     return r.target
 
 
-def _row(r: AuditLog) -> dict:
+def _row(r: AuditLog) -> dict[str, Any]:
     return {
         "id": r.id,
         "ts": r.ts.isoformat(),
@@ -141,7 +142,7 @@ async def _filtered_stmt(
     request_id: str | None,
     include_reads: bool,
     include_dry_run: bool,
-):
+) -> Select[Any]:
     """Filtros comunes a `GET /audit` y `GET /audit/export` — todo lo que no
     sea paginación/tope. Devuelve el `select()` ya armado, ordenado por `id`
     descendente."""
@@ -191,7 +192,7 @@ async def _filtered_stmt(
 @router.get("")
 async def recent(
     limit: int = Query(100, ge=1, le=200),
-    before_id: int | None = Query(None, ge=1),
+    before_id: int | None = Query(None, ge=1, le=MAX_DB_ID),
     tenant_id: str | None = Query(None),
     target: str | None = Query(None),
     action: list[str] | None = Query(None),
@@ -205,7 +206,7 @@ async def recent(
     include_dry_run: bool = Query(False),
     op: Operator = Depends(require_audit_reader),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     scope = await _check_tenant_scope(op, session, tenant_id)
     stmt = await _filtered_stmt(
         session,
@@ -359,7 +360,7 @@ async def summary(
     until: datetime | None = Query(None),
     op: Operator = Depends(require_audit_reader),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     scope = await _check_tenant_scope(op, session, tenant_id)
     now = datetime.now(UTC)
     since_ = since or (now - timedelta(hours=24))
@@ -430,7 +431,7 @@ async def operators_list(
 async def verify(
     _: Operator = Depends(require_audit_reader),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     v = await verify_chain(session)
     return {
         "intact": v.intact,
@@ -450,7 +451,7 @@ async def tenant_audit(
     limit: int = Query(50, ge=1, le=500),
     _: Operator = Depends(require_tenant_access()),
     session: AsyncSession = Depends(get_session),
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     stmt = select(AuditLog).where(AuditLog.tenant_id == tenant_id).order_by(desc(AuditLog.id))
     if target:
         stmt = stmt.where(AuditLog.target == target)

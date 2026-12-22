@@ -181,6 +181,9 @@ class FakeClient:
     async def get_safe(self, safe_id: str) -> dict:
         return self.safe
 
+    async def safe_members(self, safe_id: str) -> list:
+        return []
+
     async def accounts_page(
         self, *, safe_name=None, limit=100, offset=0, **_kw
     ) -> tuple[list, int]:
@@ -210,7 +213,7 @@ async def env(session, monkeypatch):
     monkeypatch.setattr(backups_mod.subprocess, "run", _fake_age_run)
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(writeop, "tenant_client", fake_tc)
@@ -346,6 +349,8 @@ def test_safe_delete_vacia_ok(env):
     )
     assert r.status_code == 200
     assert env["fake"].deleted_safes == ["TEMP-MIGRACION"]
+    # quedó el snapshot previo (configuración + miembros) para poder restaurarla
+    assert r.json()["snapshot_id"]
 
 
 def test_safe_delete_con_cuentas_bloqueada(env):

@@ -1,7 +1,8 @@
 """Exportación a Excel de reportes del catálogo que la declaran
-(`Report.xlsx`). Hoy sólo `rotation-failures-by-system`: Portada con el %
-de cuentas con problemas de rotación por sistema + una pestaña por sistema.
-Ver `docs/specs/done/rotation-failures-by-system.md`.
+(`Report.xlsx`). `rotation-failures-by-system`: Portada con el %
+de cuentas con problemas de rotación por sistema + una pestaña por sistema
+(ver `docs/specs/done/rotation-failures-by-system.md`). `account-inventory`:
+una sola hoja con las cuentas.
 
 Recibe el resultado ya serializado (`result_to_dict` + `generated_at`), el
 mismo que queda cacheado por el job, así el Excel sale sin volver a
@@ -59,6 +60,13 @@ def _local(dt: datetime) -> datetime:
 
 
 def _epoch_to_local(value: Any) -> datetime | None:
+    """Epoch en segundos o ISO 8601 (CyberArk devuelve ambos según el campo)."""
+    if isinstance(value, str) and not value.strip().lstrip("-").isdigit():
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return _local(dt if dt.tzinfo else dt.replace(tzinfo=UTC))
     try:
         ts = int(value)
     except (TypeError, ValueError):
@@ -218,6 +226,18 @@ def _detail(ws: Worksheet, columns: list[dict[str, Any]], rows: list[dict[str, A
         return
     ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{max(len(rows) + 1, 1)}"
     _autowidth(ws, 1)
+
+
+def build_account_inventory_xlsx(data: dict[str, Any], _tenant_name: str) -> bytes:
+    """Una sola hoja con todas las cuentas; las fechas salen como fechas de
+    Excel en la zona horaria de PAM Web Console (no como texto ISO en UTC)."""
+    wb = Workbook()
+    ws = wb.worksheets[0]
+    ws.title = "Cuentas"
+    _detail(ws, data.get("columns") or [], data.get("rows") or [])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 def build_rotation_failures_xlsx(data: dict[str, Any], tenant_name: str) -> bytes:

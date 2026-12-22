@@ -1,3 +1,5 @@
+from typing import Any
+
 from sqlalchemy import JSON, ForeignKey, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,7 +27,7 @@ class AccountBackup(Base, TimestampMixin):
     user_name: Mapped[str] = mapped_column(String(200))
     address: Mapped[str | None] = mapped_column(String(300), nullable=True)
     platform_id: Mapped[str] = mapped_column(String(100))
-    metadata_json: Mapped[dict] = mapped_column(JSON)  # snapshot completo de get_account
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON)  # snapshot completo de get_account
     secret_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     deleted_by: Mapped[str] = mapped_column(String(120))  # operator.username
     reason: Mapped[str] = mapped_column(Text)

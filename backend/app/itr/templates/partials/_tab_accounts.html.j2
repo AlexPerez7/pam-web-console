@@ -49,7 +49,7 @@
       <div class="card">
         <h2>Último Inicio de Sesión (PSM)</h2>
         <div class="kpi-row">
-          <div class="kpi"><div class="value {{ 'crit' if accounts_never_logon_pct >= 30 else ('warn' if accounts_never_logon_pct >= 10 else 'ok') }}">{{ accounts_never_logon }}</div><div class="label">Nunca se logueó</div></div>
+          <div class="kpi"><div class="value {{ 'crit' if accounts_never_logon_pct >= 30 else ('warn' if accounts_never_logon_pct >= 10 else 'ok') }}">{{ accounts_never_logon }}</div><div class="label">Nunca inició sesión</div></div>
           <div class="kpi"><div class="value">{{ accounts_never_logon_pct }}%</div><div class="label">del total</div></div>
         </div>
         <p class="muted">Basado en el historial completo disponible, no solo los últimos 30 días.</p>
@@ -72,7 +72,7 @@
         <div class="table-toolbar">
           <h2 style="border:none; margin:0; padding:0;">Todas las cuentas</h2>
           <div class="table-toolbar-actions">
-            <input type="text" id="accountsSearch" class="table-search" placeholder="Buscar por usuario, address, plataforma o safe...">
+            <input type="text" id="accountsSearch" class="table-search" placeholder="Buscar por usuario, dirección, plataforma o safe...">
             <button id="accountsExportBtn" class="btn-export">Exportar a CSV</button>
           </div>
         </div>
@@ -104,3 +104,6 @@
         </div>
       </div>
     </div>
+
+    {# Tablas extra por cliente: sólo existe si el override del cliente trae el parcial. #}
+    {% include "partials/_accounts_extra.html.j2" ignore missing %}

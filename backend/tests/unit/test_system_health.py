@@ -158,7 +158,7 @@ async def env(session, monkeypatch):
     clients = {"t1": tenant1, "t2": tenant2}
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, clients[tenant_id])
 
     monkeypatch.setattr(system_health_mod, "tenant_client", fake_tc)

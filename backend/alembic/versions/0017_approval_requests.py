@@ -1,5 +1,5 @@
 """Tabla approval_requests: aprobación de un segundo operador para las
-operaciones de Fase 3 (principio 4). Ver docs/specs/dual-approval.md.
+operaciones de Fase 3 (principio 4). Ver docs/specs/done/dual-approval.md.
 
 Revision ID: 0017
 Revises: 0016

@@ -10,7 +10,7 @@ sesión. El admin nunca ve el secret.
 from __future__ import annotations
 
 import datetime as dt
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -42,7 +42,7 @@ async def _audit_auth(
     operator: str,
     result: str,
     ip: str,
-    detail: dict | None = None,
+    detail: dict[str, Any] | None = None,
 ) -> None:
     """Registra un evento de auth (login/refresh). Nunca guarda la contraseña
     ni el código TOTP."""
@@ -77,7 +77,7 @@ class ChangePasswordIn(BaseModel):
     new_password: str
 
 
-def _operator_dict(op: Operator) -> dict:
+def _operator_dict(op: Operator) -> dict[str, Any]:
     return {
         "id": op.id,
         "username": op.username,
@@ -128,7 +128,7 @@ async def _issue_session(
     *,
     family_id: str | None = None,
     family_started_at: dt.datetime | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Emite un access token (va en el body, el frontend lo guarda sólo en
     memoria) y un refresh token nuevo (cookie HttpOnly, de un solo uso).
     Sin `family_id` arranca una sesión nueva (login / cambio de contraseña);
@@ -188,13 +188,15 @@ REFRESH_CSRF_HEADER = "x-pam-refresh"
 @router.post("/refresh")
 async def refresh(
     request: Request, response: Response, session: AsyncSession = Depends(get_session)
-) -> dict:
+) -> dict[str, Any]:
     ip = _client_ip(request)
     s = get_settings()
 
     owner: str = ANON_OPERATOR  # a quién se le atribuye un rechazo
 
-    async def _deny(detail: str, operator: str = "", extra: dict | None = None) -> NoReturn:
+    async def _deny(
+        detail: str, operator: str = "", extra: dict[str, Any] | None = None
+    ) -> NoReturn:
         _clear_refresh_cookie(response)
         await _audit_auth(
             session,
@@ -277,7 +279,7 @@ async def login(
     request: Request,
     response: Response,
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     settings = get_settings()
     ip = _client_ip(request)
 
@@ -376,7 +378,7 @@ async def login(
         )
         raise HTTPException(status_code=401, detail="código TOTP inválido")
 
-    async def _grant() -> dict:
+    async def _grant() -> dict[str, Any]:
         await cache.delete(fail_key)
         await _audit_auth(
             session, action="auth.login", operator=operator.username, result="ok", ip=ip
@@ -416,7 +418,7 @@ async def login(
 
 
 @router.get("/me")
-async def me(op: Operator = Depends(current_operator)) -> dict:
+async def me(op: Operator = Depends(current_operator)) -> dict[str, Any]:
     return _operator_dict(op)
 
 
@@ -427,7 +429,7 @@ async def logout(
     scope: str = "all",
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """`scope=all` (default): invalida TODAS las sesiones activas del
     operador (access y refresh, vía `token_version`). `scope=current`: sólo
     la sesión de este navegador (la familia del refresh token de la cookie)
@@ -469,7 +471,7 @@ async def change_password(
     response: Response,
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     if not security.verify_password(body.current_password, op.password_hash):
         raise HTTPException(status_code=400, detail="la contraseña actual no es correcta")
     if body.new_password == body.current_password:

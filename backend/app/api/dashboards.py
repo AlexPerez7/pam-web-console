@@ -17,7 +17,9 @@ de alcance por ahora (ver docs/PLAN.md §7 Fase 1, "dashboard v3").
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,7 +47,9 @@ _COMPLIANCE_FILTERS = [
 _COMPONENT_IDS = ["PVWA", "SessionManagement", "CPM", "AIM"]
 
 
-def _series(counter, *, order: list | None = None, top: int | None = None) -> list[dict]:
+def _series(
+    counter: Counter[Any], *, order: list[Any] | None = None, top: int | None = None
+) -> list[dict[str, Any]]:
     """Counter/dict -> [{"label", "value"}]. `order` fija el orden; `top` recorta."""
     if order is not None:
         items = [(str(k), int(counter.get(k, 0))) for k in order]
@@ -56,12 +60,12 @@ def _series(counter, *, order: list | None = None, top: int | None = None) -> li
     return [{"label": label, "value": value} for label, value in items]
 
 
-def _ok(v):
+def _ok[T](v: T | BaseException) -> T | None:
     """None si el resultado del gather fue una excepción (degradación parcial)."""
     return None if isinstance(v, BaseException) else v
 
 
-async def _compute(tenant_id: str, session: AsyncSession) -> dict:
+async def _compute(tenant_id: str, session: AsyncSession) -> dict[str, Any]:
     """Cache miss: pega a CyberArk y arma la respuesta. Las 3 lecturas núcleo
     (accounts/safes/platforms) que fallan abortan; compliance y componentes
     degradan a vacío."""
@@ -179,9 +183,9 @@ async def dashboard(
     refresh: bool = Query(False),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     key = f"pam:dashboard:{tenant_id}"
-    data: dict | None = None
+    data: dict[str, Any] | None = None
     if not refresh:
         data = await cache.get_json(key)
         if data is not None:

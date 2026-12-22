@@ -82,10 +82,10 @@ export function IdentityRoleDetailPanel({
         }
       }}
     >
-      <SheetContent className="max-w-2xl">
+      <SheetContent className="max-w-2xl p-4 md:p-6">
         {role && (
           <>
-            <div className="pr-6">
+            <div className="pr-10 md:pr-6">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Rol de Identity
               </p>
@@ -110,7 +110,11 @@ export function IdentityRoleDetailPanel({
                   )}
                 </h3>
                 {canAdd && !adding && roleId && (
-                  <Button size="sm" onClick={() => setAdding(true)}>
+                  <Button
+                    size="sm"
+                    className="max-md:h-11 max-md:w-full"
+                    onClick={() => setAdding(true)}
+                  >
                     <UserPlus className="size-4" />
                     Agregar miembros
                   </Button>

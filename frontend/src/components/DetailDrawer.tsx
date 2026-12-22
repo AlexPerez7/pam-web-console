@@ -33,9 +33,10 @@ function KV({ data }: { data: Obj }) {
   return (
     <div className="flex flex-col gap-2.5">
       {prims.length > 0 && (
-        <div className="grid grid-cols-[190px_1fr] gap-x-3 gap-y-1 text-xs">
+        // en celular, una columna: etiqueta arriba y valor abajo
+        <div className="grid grid-cols-1 gap-x-3 gap-y-2 text-xs md:grid-cols-[190px_1fr] md:gap-y-1">
           {prims.map(([k, v]) => (
-            <div key={k} className="contents">
+            <div key={k} className="flex flex-col md:contents">
               <span className="text-muted-foreground">{k}</span>
               <span className="break-words">{primitive(k, v)}</span>
             </div>

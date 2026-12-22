@@ -19,7 +19,7 @@
 // orden de canales más abajo), uno atrás del otro, cada uno de
 // `height * width * (bpp/8)` bytes SIN padding de alineación por fila —
 // el códec internamente trabaja con filas alineadas a 4 bytes (como
-// BITMAPINFOHEADER), pero acá se descarta ese padding al escribir, para
+// BITMAPINFOHEADER), pero aquí se descarta ese padding al escribir, para
 // que la salida quede empaquetada tal cual espera el demuxer `rawvideo`
 // de ffmpeg (que no acepta stride, sólo filas compactas).
 //
@@ -37,7 +37,7 @@
 //   - Orden de canales (RGB vs BGR) — el código original nombra a los
 //     bytes "r,g,b" en ese orden, pero es una convención típica de
 //     Windows (BITMAPINFOHEADER/DIB) guardar los píxeles como BGR — si
-//     los colores salen invertidos (rojo/azul cambiados), es acá, se
+//     los colores salen invertidos (rojo/azul cambiados), es aquí, se
 //     ajusta el `-pix_fmt` de ffmpeg del lado Python (bgr24/bgra en vez
 //     de rgb24/rgba), no hace falta tocar este archivo.
 

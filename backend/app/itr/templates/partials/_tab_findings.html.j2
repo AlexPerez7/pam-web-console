@@ -33,6 +33,11 @@
               {% set headline = f.text | finding_headline %}
               {% if headline %}<div class="finding-headline">{{ headline }}</div>{% endif %}
               <p class="finding-text">{{ f.text }}</p>
+              {% if f.detail_items %}
+              <ul class="finding-items">
+                {% for it in f.detail_items %}<li>{{ it }}</li>{% endfor %}
+              </ul>
+              {% endif %}
               {% if f.tip %}
               <div class="finding-recommendation">
                 <span class="finding-recommendation-icon">&#128161;</span>

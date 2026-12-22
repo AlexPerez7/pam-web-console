@@ -64,15 +64,15 @@ _COLUMNS = [
 
 
 def compute_license_candidates(
-    vault_users: list[dict], identity_users: list[dict], inactive_days: int
+    vault_users: list[dict[str, Any]], identity_users: list[dict[str, Any]], inactive_days: int
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    vault: dict[str, dict] = {}
+    vault: dict[str, dict[str, Any]] = {}
     for u in vault_users:
         name = (u.get("username") or "").strip()
         if name:
             vault.setdefault(name.lower(), u)
 
-    identity: dict[str, dict] = {}
+    identity: dict[str, dict[str, Any]] = {}
     for u in identity_users:
         name = (u.get("Username") or u.get("LoginName") or "").strip()
         if not name:
@@ -142,7 +142,7 @@ async def _run(client: CyberArkClient, params: dict[str, Any]) -> ReportResult:
     inactive_days = int(params.get("inactive_days") or 30)
     vault_users = await client.list_users()
 
-    identity_users: list[dict] = []
+    identity_users: list[dict[str, Any]] = []
     offset = 0
     _base_sql = (
         "SELECT ID, Username, DisplayName, Email, UserType, Status, LastLogin, "
@@ -184,7 +184,7 @@ report = Report(
 
 def enrich_ext_users_with_alero(
     rows: list[dict[str, Any]],
-    alero_vendors: list[dict],
+    alero_vendors: list[dict[str, Any]],
     alero_last_logins: dict[str, int],
     inactive_days: int,
 ) -> None:
@@ -197,9 +197,9 @@ def enrich_ext_users_with_alero(
 
     `alero_last_logins` está en epoch MILISEGUNDOS (formato nativo de
     `activities`, ver `AleroClient.get_all_vendor_last_logins`) -- se
-    convierte a segundos acá para quedar consistente con `lastLogin` de las
+    convierte a segundos aquí para quedar consistente con `lastLogin` de las
     filas `EPVUser` (`parse_redrock_epoch`, siempre en segundos)."""
-    vendors_by_username: dict[str, dict] = {}
+    vendors_by_username: dict[str, dict[str, Any]] = {}
     for v in alero_vendors:
         uname = (v.get("username") or "").strip().lower()
         if uname:

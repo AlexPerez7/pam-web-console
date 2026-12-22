@@ -10,7 +10,7 @@ from typing import Any
 
 
 def campaign_progress(
-    members: list[dict[str, Any]], accounts_by_id: dict[str, dict], failed_ids: set
+    members: list[dict[str, Any]], accounts_by_id: dict[str, dict[str, Any]], failed_ids: set[Any]
 ) -> list[dict[str, Any]]:
     """`members` = snapshot de `CampaignAccount` (account_id/account_name/
     safe_name/platform_id). `accounts_by_id`/`failed_ids` = salida de

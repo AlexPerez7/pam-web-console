@@ -3,14 +3,12 @@ import { cn } from "@/lib/utils";
 
 /** Paleta de acento de la marca (design system propio, ver index.css) —
  *  usada para los avatares de iniciales, determinística por nombre para
- *  que la misma persona siempre tenga el mismo color. */
+ *  que la misma persona siempre tenga el mismo color. Sólo los colores que
+ *  alcanzan contraste AA con texto blanco (identity/consulting/awareness no). */
 const AVATAR_COLORS = [
   "bg-line-cloud",
-  "bg-line-identity",
-  "bg-line-consulting",
   "bg-line-data",
   "bg-line-transformation",
-  "bg-line-awareness",
   "bg-navy-500",
 ];
 

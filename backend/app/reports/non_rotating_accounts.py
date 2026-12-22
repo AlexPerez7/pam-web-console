@@ -135,11 +135,11 @@ _COLUMNS = [
 ]
 
 
-def is_cpm_failure(sm: dict) -> bool:
+def is_cpm_failure(sm: dict[str, Any]) -> bool:
     return str(sm.get("status") or "").strip().lower() in ("failure", "failed")
 
 
-def is_cpm_disabled(acc_id: Any, sm: dict, cpm_disabled_ids: set) -> bool:
+def is_cpm_disabled(acc_id: Any, sm: dict[str, Any], cpm_disabled_ids: set[Any]) -> bool:
     """Deshabilitada por el CPM (tras agotar reintentos o un error sin
     reintento): savedFilter `DisabledPasswordByCPM`, o el prefijo `(CPM)`
     en `manualManagementReason` (`(CPM)MaxRetries`/`(CPM)UnrecoverableError`)
@@ -150,7 +150,7 @@ def is_cpm_disabled(acc_id: Any, sm: dict, cpm_disabled_ids: set) -> bool:
     return acc_id in cpm_disabled_ids or reason.startswith("(CPM)")
 
 
-def is_cyberark_internal(acc: dict) -> bool:
+def is_cyberark_internal(acc: dict[str, Any]) -> bool:
     """Cuenta de un componente o del propio CyberArk -- por usuario
     (`PluginManagerUser`, `PSMConnect`, `PSMApp_*`...) o por estar en un
     safe interno del producto (`PasswordManager*`, `PVWA*`, `PSM*`...)."""
@@ -162,9 +162,9 @@ def is_cyberark_internal(acc: dict) -> bool:
 
 
 def compute_non_rotating(
-    accounts: list[dict],
+    accounts: list[dict[str, Any]],
     *,
-    filter_ids: dict[str, set],
+    filter_ids: dict[str, set[Any]],
     platform_days: dict[str, int],
     default_stale_days: int,
     reasons: set[str] | None = None,
@@ -274,7 +274,7 @@ def needs_last_error(row: dict[str, Any]) -> bool:
 
 def attach_last_errors(
     rows: list[dict[str, Any]],
-    activities_by_id: dict[str, list | None],
+    activities_by_id: dict[str, list[Any] | None],
 ) -> int:
     """Completa las columnas del último error con `last_cpm_failure`.
     Devuelve cuántas cuentas no se pudieron consultar (Activities falló)."""

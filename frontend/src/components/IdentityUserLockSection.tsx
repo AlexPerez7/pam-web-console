@@ -39,7 +39,12 @@ export function IdentityUserLockSection({
 
   return (
     <section className="border-t border-border pt-4">
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="max-md:h-11 max-md:w-full"
+        onClick={() => setOpen(true)}
+      >
         {isLocked ? <Unlock className="size-3.5" /> : <Lock className="size-3.5" />}
         {verb} usuario
       </Button>

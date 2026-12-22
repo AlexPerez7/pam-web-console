@@ -13,6 +13,12 @@ from typing import Any
 # `source` del Vault que representa cuentas internas (no de directorio)
 _VAULT_INTERNAL = {"", "vault", "cyberark"}
 
+# `searchIn` por defecto de un rol de Identity en `AddSafeMember`. Sin
+# verificar contra un tenant real (los roles no traen directorio en Redrock):
+# la UI deja editarlo y, si CyberArk lo rechaza, el error se muestra tal cual.
+# Confirmar en la primera prueba en el tenant de laboratorio.
+ROLE_SEARCH_IN = "Vault"
+
 
 def _norm(value: Any) -> str:
     return str(value or "").strip()
@@ -25,15 +31,17 @@ def _vault_search_in(source: str) -> str:
 
 
 def merge_member_candidates(
-    vault_users: list[dict],
-    vault_groups: list[dict],
-    identity_users: list[dict],
+    vault_users: list[dict[str, Any]],
+    vault_groups: list[dict[str, Any]],
+    identity_users: list[dict[str, Any]],
     *,
     existing_members: set[str],
     kind: str = "any",
     limit: int = 50,
+    identity_roles: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """`existing_members` = nombres (lower) ya miembros de la safe destino."""
+    """`existing_members` = nombres (lower) ya miembros de la safe destino.
+    `identity_roles` = filas de `Role` de Identity (Redrock)."""
     by_key: dict[tuple[str, str], dict[str, Any]] = {}
 
     def add(cand: dict[str, Any]) -> None:
@@ -108,6 +116,20 @@ def merge_member_candidates(
                 }
             )
 
+    if kind in ("any", "role"):
+        for r in identity_roles or []:
+            add(
+                {
+                    "name": _norm(r.get("Name")),
+                    "displayName": _norm(r.get("Description")),
+                    "email": "",
+                    "kind": "role",
+                    "source": "Identity (rol)",
+                    "searchIn": ROLE_SEARCH_IN,
+                    "alreadyMember": False,
+                }
+            )
+
     out = list(by_key.values())
     for c in out:
         c["alreadyMember"] = c["name"].lower() in existing_members
@@ -120,6 +142,15 @@ def sanitize_search_term(term: str) -> str:
     """Deja sólo alfanumérico + unos pocos símbolos — el término entra crudo en
     el SQL de Redrock (no hay parámetros bind)."""
     return "".join(c for c in term if c.isalnum() or c in " ._-@").strip()
+
+
+def redrock_role_search_sql(term: str) -> str:
+    """SELECT de roles de Identity por nombre. `term` ya viene saneado."""
+    like = f"%{term}%"
+    return (
+        "SELECT ID, Name, Description FROM Role "  # noqa: S608
+        f"WHERE Name LIKE '{like}' ORDER BY Name COLLATE NOCASE LIMIT 50"
+    )
 
 
 def redrock_user_search_sql(term: str) -> str:

@@ -30,29 +30,33 @@ function riskBadge(severity: string | undefined) {
 }
 
 const recordingCols: Column<Recording>[] = [
-  { key: "User", header: "Usuario", render: (r) => dash(r.User), sortValue: (r) => r.User },
+  { key: "User", mobile: "title", header: "Usuario", render: (r) => dash(r.User), sortValue: (r) => r.User },
   {
     key: "RemoteMachine",
+    mobile: "subtitle",
     header: "Target",
     render: (r) => dash(r.RemoteMachine),
     sortValue: (r) => r.RemoteMachine,
   },
   { key: "SafeName", header: "Safe", render: (r) => dash(r.SafeName), sortValue: (r) => r.SafeName },
-  { key: "Protocol", header: "Protocolo", render: (r) => dash(r.Protocol), sortValue: (r) => r.Protocol },
+  { key: "Protocol", mobile: "meta", header: "Protocolo", render: (r) => dash(r.Protocol), sortValue: (r) => r.Protocol },
   {
     key: "Start",
+    mobile: "meta",
     header: "Inicio",
     render: (r) => fmtDateTime(r.Start),
     sortValue: (r) => r.Start ?? null,
   },
   {
     key: "Duration",
+    mobile: "meta",
     header: "Duración",
     render: (r) => durationText(r.Duration),
     sortValue: (r) => (typeof r.Duration === "number" ? r.Duration : null),
   },
   {
     key: "risk",
+    mobile: "badge",
     header: "Riesgo",
     filterable: false,
     render: (r) => riskBadge(r.Severity),

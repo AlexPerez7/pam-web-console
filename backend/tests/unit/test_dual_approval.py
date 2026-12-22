@@ -1,7 +1,7 @@
 """Aprobación de un segundo operador (principio 4) sobre una op de Fase 3
 (`safe.update`). platform_admin ejecuta directo; el resto deja una solicitud
 que aprueba otro operador re-enviando el request con X-PAM-Approval-Id.
-Ver docs/specs/dual-approval.md."""
+Ver docs/specs/done/dual-approval.md."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ async def env(session, monkeypatch):
     fake = FakeClient()
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(writeop, "tenant_client", fake_tc)

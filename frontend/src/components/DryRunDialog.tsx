@@ -1,11 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ChangeDiff } from "@/components/ChangeDiff";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
-import { dash } from "@/lib/format";
 import type { DryRunResult, WriteResult } from "@/lib/types";
 import { toast } from "@/components/ui/toast";
 
@@ -78,7 +78,7 @@ export function DryRunDialog({
         toast({ title: approvalId ? "Aprobado y ejecutado" : "Cambio aplicado", description: title });
       }
     },
-    // no llamamos onDone acá -- el diálogo se queda abierto mostrando el
+    // no llamamos onDone aquí -- el diálogo se queda abierto mostrando el
     // resultado; onDone (que suele cerrar el wrapper del caller) recién se
     // dispara cuando el usuario cierra este diálogo a mano (ver footer).
   });
@@ -180,28 +180,7 @@ export function DryRunDialog({
         {!done && p && !p.no_op && (
           <>
             {p.diff.length > 0 ? (
-              <div className="rounded-lg border border-border">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-left text-muted-foreground">
-                      <th className="px-3 py-1.5 font-medium">Campo</th>
-                      <th className="px-3 py-1.5 font-medium">Antes</th>
-                      <th className="px-3 py-1.5 font-medium">Después</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {p.diff.map((d) => (
-                      <tr key={d.field} className="border-t border-border">
-                        <td className="px-3 py-1.5 font-medium">{d.field}</td>
-                        <td className="px-3 py-1.5 text-muted-foreground">
-                          {dash(String(d.from ?? ""))}
-                        </td>
-                        <td className="px-3 py-1.5">{dash(String(d.to ?? ""))}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ChangeDiff diff={p.diff} />
             ) : p.effect ? (
               <p className="text-sm">{p.effect.replace(/\*\*/g, "")}</p>
             ) : null}
@@ -243,6 +222,11 @@ export function DryRunDialog({
                   className="mt-1 w-full rounded-md border border-input bg-card px-2 py-1.5 text-sm"
                   placeholder={confirmPhrase}
                   autoComplete="off"
+                  // el teclado del celular no debe corregir ni poner mayúscula
+                  // inicial: la frase tiene que coincidir exacto
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                 />
               </label>
             )}

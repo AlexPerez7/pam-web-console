@@ -3,7 +3,7 @@
  *  blanco o por la repetición de la etiqueta "Address" — NO es CSV/TSV, es
  *  texto pegado tal cual del cuerpo del ticket. La plataforma casi nunca
  *  viene en el ticket (el cliente no la conoce) — se completa aparte, una
- *  sola vez para todo el lote, no acá. Ver `AccountBulkCreateDialog.tsx`. */
+ *  sola vez para todo el lote, no aquí. Ver `AccountBulkCreateDialog.tsx`. */
 
 export interface ParsedPasteRow {
   address: string;

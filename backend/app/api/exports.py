@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/tenants/{tenant_id}", tags=["export"])
 _viewer = require_tenant_access(OperatorRole.viewer)
 
 
-_FETCH: dict[str, Callable[[CyberArkClient], Awaitable[list]]] = {
+_FETCH: dict[str, Callable[[CyberArkClient], Awaitable[list[Any]]]] = {
     "accounts": lambda c: c.list_accounts(),
     "safes": lambda c: c.list_safes(),
     "platforms": lambda c: c.list_platforms(),
@@ -135,7 +136,7 @@ async def _audit(
     tenant_id: str,
     action: str,
     result: str,
-    detail: dict,
+    detail: dict[str, Any],
 ) -> None:
     await audit.record(
         session,

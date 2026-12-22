@@ -7,6 +7,8 @@
 // Ante un 401 se renueva el access token (una vez) y se reintenta; si no
 // hay sesión válida, se vuelve al login.
 
+import { markReachable, markUnreachable } from "./connection";
+
 let accessToken: string | null = null;
 
 export const getToken = (): string | null => accessToken;
@@ -55,13 +57,28 @@ function detailMessage(detail: unknown, fallback: string): string {
   return String(detail);
 }
 
+/** `fetch` que registra si se llegó al servidor (`lib/connection.ts`). Un
+ *  rechazo (sin respuesta: VPN caída, servidor apagado) se convierte en un
+ *  error con un mensaje útil en vez de "Failed to fetch". */
+async function reach(input: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(input, init);
+  } catch {
+    markUnreachable();
+    throw new ApiError(0, "Sin conexión con PAM Web Console. Verifique la VPN (FortiClient).");
+  }
+  markReachable();
+  return res;
+}
+
 let refreshing: Promise<boolean> | null = null;
 
 /** Pide un access token nuevo con la cookie de refresh. Deduplicado: varias
  *  requests que reciben 401 a la vez comparten una sola renovación. */
 export function tryRefresh(): Promise<boolean> {
   if (!refreshing) {
-    refreshing = fetch("/api/auth/refresh", {
+    refreshing = reach("/api/auth/refresh", {
       method: "POST",
       credentials: "same-origin",
       // header anti-CSRF que exige el backend (otro sitio no puede mandarlo
@@ -112,7 +129,7 @@ function doFetch(
     ...opts.headers,
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  return fetch(`/api${path}`, {
+  return reach(`/api${path}`, {
     method: opts.method ?? "GET",
     headers,
     credentials: "same-origin",
@@ -159,7 +176,7 @@ export async function apiForm<T = unknown>(path: string, form: FormData): Promis
   const res = await sendWithAuth((token) => {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
-    return fetch(`/api${path}`, { method: "POST", headers, body: form });
+    return reach(`/api${path}`, { method: "POST", headers, body: form });
   });
   return parseJson<T>(res);
 }
@@ -180,7 +197,7 @@ export async function apiBlob(
   path: string,
   opts: { method?: string; body?: unknown; headers?: string[] } = {},
 ): Promise<{ blob: Blob; filename: string; headers: Record<string, string> }> {
-  // `opts.headers` acá son headers de la RESPUESTA a devolver, no de la request
+  // `opts.headers` aquí son headers de la RESPUESTA a devolver, no de la request
   const res = await sendWithAuth((t) =>
     doFetch(path, { method: opts.method, body: opts.body }, t),
   );

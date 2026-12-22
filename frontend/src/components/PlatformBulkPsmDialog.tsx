@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PsmServerField } from "@/components/PsmServerField";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -26,16 +26,20 @@ const MIN_REASON = 8;
 export function PlatformBulkPsmDialog({
   tenant,
   platformIds,
+  initialPsmServerId,
   onClose,
   onDone,
 }: {
   tenant: string;
   platformIds: string[];
+  /** PSM destino ya elegido (ej. desde el balance de PSM): el diálogo abre
+   *  con la previsualización hecha. El operador igual puede cambiarlo. */
+  initialPsmServerId?: string;
   onClose: () => void;
   onDone: () => void;
 }) {
   const qc = useQueryClient();
-  const [psmServerId, setPsmServerId] = useState("");
+  const [psmServerId, setPsmServerId] = useState(initialPsmServerId ?? "");
   const [reason, setReason] = useState("");
   const [confirmText, setConfirmText] = useState("");
   const [preview, setPreview] = useState<PlatformBulkPsmPreviewResponse | null>(null);
@@ -45,8 +49,14 @@ export function PlatformBulkPsmDialog({
 
   const open = platformIds.length > 0;
 
+  useEffect(() => {
+    if (initialPsmServerId) void doPreview();
+    // sólo al abrir: el diálogo se monta cuando hay plataformas elegidas
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function reset() {
-    setPsmServerId("");
+    setPsmServerId(initialPsmServerId ?? "");
     setReason("");
     setConfirmText("");
     setPreview(null);

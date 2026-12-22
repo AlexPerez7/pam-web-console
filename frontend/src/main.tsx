@@ -5,7 +5,9 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { AuthProvider } from "./lib/auth";
+import { PwaStatus } from "./components/PwaStatus";
 import { Toaster } from "./components/ui/toast";
+import { registerServiceWorker } from "./lib/pwa";
 
 // Tras un deploy, una pestaña ya abierta puede pedir un chunk de página que
 // ya no existe (los nombres llevan hash). Vite emite este evento cuando falla
@@ -22,6 +24,8 @@ window.addEventListener("vite:preloadError", (event) => {
   event.preventDefault();
   location.reload();
 });
+
+registerServiceWorker();
 
 const qc = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } },
@@ -41,6 +45,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <AuthProvider>
           <App />
           <Toaster />
+          <PwaStatus />
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>

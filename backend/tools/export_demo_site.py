@@ -243,6 +243,9 @@ def export_tenant(ex: Exporter, t: str) -> None:
         "/campaigns",
         "/compliance/exemptions",
         "/itr/infra-files",
+        "/reports/itr/runs",
+        "/snapshots",
+        "/license",
         "/audit",
     ):
         g(path)
@@ -298,6 +301,10 @@ def main() -> None:
         "/approvals/count",
         "/knowledge-base",
         "/reports",
+        "/alerts",
+        "/alerts/settings",
+        "/alerts/silences",
+        "/reports/itr/schedule",
     ):
         ex.get(path)
     for art in rows(ex.files["global"].get("/knowledge-base"), "articles"):

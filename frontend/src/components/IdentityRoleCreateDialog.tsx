@@ -65,7 +65,7 @@ export function IdentityRoleCreateDialog({ tenant }: { tenant: string }) {
             <label className="text-xs text-muted-foreground">
               Nombre *
               <Input
-                className="mt-1 h-8 text-sm"
+                className="mt-1 h-8 text-sm max-md:h-10"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 autoFocus
@@ -87,7 +87,7 @@ export function IdentityRoleCreateDialog({ tenant }: { tenant: string }) {
             <label className="text-xs text-muted-foreground">
               Tipo de rol
               <Select value="static" disabled>
-                <SelectTrigger className="mt-1 h-8 text-sm" aria-label="Tipo de rol">
+                <SelectTrigger className="mt-1 h-8 text-sm max-md:h-10" aria-label="Tipo de rol">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -103,7 +103,12 @@ export function IdentityRoleCreateDialog({ tenant }: { tenant: string }) {
               el detalle del rol.
             </p>
 
-            <Button size="sm" className="self-start" disabled={!name.trim()} onClick={preview}>
+            <Button
+              size="sm"
+              className="self-stretch max-md:h-11 md:self-start"
+              disabled={!name.trim()}
+              onClick={preview}
+            >
               Previsualizar
             </Button>
           </div>

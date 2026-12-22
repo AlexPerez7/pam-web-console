@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, apiBlob, apiForm } from "@/lib/api";
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
+import { ApiError, api, apiBlob, apiForm } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import type { TenantSummary } from "@/lib/types";
 import { toast } from "@/components/ui/toast";
 
 /** Logo del cliente para el header del reporte ITR, junto al logo del equipo
  *  (`app.itr.report_builder`, `client_logo_path`) — ITR ya lo tenía por
- *  cliente vía `config.json`; acá se sube una vez por tenant y queda
+ *  cliente vía `config.json`; aquí se sube una vez por tenant y queda
  *  guardado en la DB (no hay archivo local por operador). PNG/JPEG, 2 MB. */
 function LogoSettings({ tenant }: { tenant: TenantSummary }) {
   const qc = useQueryClient();
@@ -165,8 +167,199 @@ function ComplianceSettings({ tenant }: { tenant: TenantSummary }) {
   );
 }
 
+interface VaultLicense {
+  expiration: string | null;
+  expiration_raw: string | null;
+  types: { name: string; licensed: number | null; existing: number | null }[];
+  captured_at: string | null;
+  captured_by: string | null;
+  source: "vault" | "manual" | null;
+}
+
+const LICENSE_ROLES = ["tenant_admin", "platform_admin", "super_admin"];
+
+function fmtDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${d}-${m}-${y}`;
+}
+
+/** Fecha de expiración de la licencia. Se carga a mano (la que muestra el script de
+ *  CyberArk o el portal) y PAM Web Console avisa a Teams a 30 y 15 días del vencimiento. La
+ *  lectura automática desde el Vault (`docs/runbooks/helper-licencia-vault.md`) sólo
+ *  se ofrece en tenants que ya se leyeron así: resetea `installeruser`. */
+function LicenseSettings({ tenant }: { tenant: TenantSummary }) {
+  const qc = useQueryClient();
+  const key = ["tenant-license", tenant.id];
+  const q = useQuery({ queryKey: key, queryFn: () => api<VaultLicense>(`/tenants/${tenant.id}/license`) });
+  const [date, setDate] = useState("");
+  const done = (data: VaultLicense, title: string) => {
+    qc.setQueryData(key, data);
+    toast({ title, description: tenant.name });
+  };
+  const save = useMutation({
+    mutationFn: (expiration: string) =>
+      api<VaultLicense>(`/tenants/${tenant.id}/license/expiration`, {
+        method: "PUT",
+        body: { expiration },
+      }),
+    onSuccess: (data) => {
+      setDate("");
+      done(data, "Fecha de expiración guardada");
+    },
+  });
+  const clear = useMutation({
+    mutationFn: () => api<VaultLicense>(`/tenants/${tenant.id}/license/expiration`, { method: "DELETE" }),
+    onSuccess: (data) => done(data, "Fecha de expiración quitada"),
+  });
+  const refresh = useMutation({
+    mutationFn: () => api<VaultLicense>(`/tenants/${tenant.id}/license/refresh`, { method: "POST" }),
+    onSuccess: (data) => done(data, "Licencia del Vault actualizada"),
+  });
+  const canEdit = !!tenant.my_role && LICENSE_ROLES.includes(tenant.my_role);
+  const lic = q.data;
+  const busy = save.isPending || clear.isPending || refresh.isPending;
+  return (
+    <div className="mb-4 flex flex-col gap-2 border-b border-border pb-4">
+      <Label htmlFor={`lic-${tenant.id}`}>Licencia: fecha de expiración</Label>
+      <p className="text-xs text-muted-foreground">
+        PAM Web Console avisa a Teams cuando falten 30 y 15 días, y al vencer. Cárguela desde el portal o el
+        script de CyberArk. Queda en la auditoría.
+      </p>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        {lic?.expiration ? (
+          <span>
+            Expira el{" "}
+            <strong>
+              {lic.source === "manual"
+                ? fmtDate(lic.expiration)
+                : new Date(lic.expiration + "Z").toLocaleString("es-CL")}
+            </strong>
+          </span>
+        ) : (
+          <span className="text-muted-foreground">Sin fecha cargada.</span>
+        )}
+        {lic?.captured_at && (
+          <span className="text-xs text-muted-foreground">
+            {lic.source === "manual" ? "cargada" : "leída del Vault"}{" "}
+            {new Date(lic.captured_at).toLocaleString("es-CL")} por {lic.captured_by}
+          </span>
+        )}
+      </div>
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id={`lic-${tenant.id}`}
+            type="date"
+            className="w-44"
+            value={date}
+            disabled={busy}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <Button size="sm" variant="outline" disabled={!date || busy} onClick={() => save.mutate(date)}>
+            {save.isPending && <Loader2 className="size-3.5 animate-spin" />}
+            Guardar fecha
+          </Button>
+          {lic?.expiration && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => clear.mutate()}>
+              <X className="size-3.5" /> Quitar
+            </Button>
+          )}
+          {lic?.source === "vault" && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => refresh.mutate()}>
+              {refresh.isPending && <Loader2 className="size-3.5 animate-spin" />}
+              Releer del Vault
+            </Button>
+          )}
+        </div>
+      )}
+      {lic?.source === "vault" && (
+        <p className="text-xs text-muted-foreground">
+          Releer cambia la contraseña de <code>installeruser</code> del tenant. Además se relee sola
+          cada lunes.
+        </p>
+      )}
+      {[save, clear, refresh].map(
+        (m, i) =>
+          m.isError && (
+            <Alert key={i} variant="destructive">
+              {(m.error as Error).message}
+            </Alert>
+          ),
+      )}
+    </div>
+  );
+}
+
+/** Eliminar un tenant del registro. Sólo `super_admin` y sólo si el tenant está
+ *  deshabilitado (el backend lo exige igual). Irreversible: ver
+ *  `DELETE /tenants/{id}` en `app/api/tenants.py`. */
+function DeleteTenant({ tenant }: { tenant: TenantSummary }) {
+  const qc = useQueryClient();
+  const [openDialog, setOpenDialog] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+
+  const del = useMutation({
+    mutationFn: () =>
+      api(`/tenants/${tenant.id}?confirm=${encodeURIComponent(typed)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tenants"] });
+      toast({ title: "Tenant eliminado", description: tenant.name });
+      setOpenDialog(false);
+    },
+    onError: (e) => setErr(e instanceof ApiError ? e.message : "error"),
+  });
+
+  return (
+    <div className="mt-4 border-t pt-4">
+      <Button
+        size="sm"
+        variant="outline"
+        className="text-danger-ink"
+        onClick={() => {
+          setTyped("");
+          setErr(null);
+          setOpenDialog(true);
+        }}
+      >
+        Eliminar tenant
+      </Button>
+      <Dialog open={openDialog} onOpenChange={setOpenDialog}>
+        <DialogContent>
+          <DialogTitle>{`Eliminar ${tenant.name}`}</DialogTitle>
+          <Alert variant="destructive">
+            Esta acción no se puede deshacer. Se borran sus accesos por tenant, alertas y
+            exenciones, y también sus snapshots, respaldos y campañas. El audit log y el historial
+            de aprobaciones y de reportes ITR se conservan. La credencial del secret store no se
+            toca.
+          </Alert>
+          <div className="flex flex-col gap-1.5">
+            <Label>{`Escriba "${tenant.id}" para confirmar`}</Label>
+            <Input value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} />
+          </div>
+          {err && <Alert variant="destructive">{err}</Alert>}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpenDialog(false)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={del.isPending || typed !== tenant.id}
+              onClick={() => del.mutate()}
+            >
+              {del.isPending && <Loader2 className="animate-spin" />}
+              Eliminar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
 function TenantCard({ tenant }: { tenant: TenantSummary }) {
   const [open, setOpen] = useState(false);
+  const { operator: me } = useAuth();
 
   return (
     <Card>
@@ -195,6 +388,8 @@ function TenantCard({ tenant }: { tenant: TenantSummary }) {
         <CardContent>
           <LogoSettings tenant={tenant} />
           <ComplianceSettings tenant={tenant} />
+          <LicenseSettings tenant={tenant} />
+          {me?.role === "super_admin" && !tenant.enabled && <DeleteTenant tenant={tenant} />}
         </CardContent>
       )}
     </Card>

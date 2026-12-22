@@ -15,6 +15,12 @@ import json
 import os
 from datetime import date, datetime
 
+# Días antes del vencimiento para marcar un certificado "próximo a vencer".
+# Antes eran 30, menos que la cadencia mensual del reporte: un certificado
+# con 31 días (Acme, 2026-11-13) salía "No" y el reporte siguiente
+# llegaba un día antes del vencimiento. Con 60 se avisa en dos reportes.
+CERT_WARN_DAYS = 60
+
 
 def _parse_fecha(value):
     try:
@@ -37,7 +43,7 @@ def _cert_status(expires_on_str, report_date):
     return {
         "expires_on_txt": expires_on.strftime("%d-%m-%Y"),
         "days_remaining": days_remaining,
-        "expiring_soon": days_remaining < 30,
+        "expiring_soon": days_remaining < CERT_WARN_DAYS,
         "expired": days_remaining < 0,
     }
 
@@ -116,9 +122,15 @@ def _server_view(hostname, data, report_date):
     cert_status = _cert_status(cert_raw.get("FechaVencimiento"), report_date)
     rdp_certificate = {"name": cert_raw.get("Nombre"), **cert_status} if cert_status else None
 
+    # Antigüedad del relevamiento contra la fecha del reporte: el HealthCheck
+    # se sube a mano y puede quedar viejo (Acme, 2026-11-13: 38 días).
+    checked = _parse_fecha(data.get("Fecha"))
+    checked_age_days = None if checked == datetime.min else (report_date - checked.date()).days
+
     return {
         "hostname": hostname,
         "checked_at": data.get("Fecha"),
+        "checked_age_days": checked_age_days,
         "cpu_pct": cpu.get("Porcentaje"),
         "ram_pct": ram.get("Porcentaje"),
         "ram_used_gb": ram.get("UsadoGB"),

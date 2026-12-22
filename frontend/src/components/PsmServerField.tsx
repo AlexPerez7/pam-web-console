@@ -34,7 +34,7 @@ export function PsmServerField({
     return (
       <div className="flex flex-col gap-1">
         <Input
-          className="h-8 text-sm"
+          className="h-8 text-sm max-md:h-10"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="PSMServerId exacto"
@@ -43,7 +43,7 @@ export function PsmServerField({
           <button
             type="button"
             onClick={() => setManual(false)}
-            className="self-start text-xs text-sky-600 hover:underline"
+            className="self-start text-xs text-sky-600 hover:underline max-md:py-2"
           >
             ← elegir de la lista
           </button>
@@ -55,7 +55,7 @@ export function PsmServerField({
   return (
     <div className="flex flex-col gap-1">
       <Select value={value || undefined} onValueChange={onChange}>
-        <SelectTrigger aria-label="Servidor PSM" className="h-8 text-sm">
+        <SelectTrigger aria-label="Servidor PSM" className="h-8 text-sm max-md:h-10">
           <SelectValue placeholder="Elegir PSM…" />
         </SelectTrigger>
         <SelectContent>
@@ -69,7 +69,7 @@ export function PsmServerField({
       <button
         type="button"
         onClick={() => setManual(true)}
-        className="self-start text-xs text-sky-600 hover:underline"
+        className="self-start text-xs text-sky-600 hover:underline max-md:py-2"
       >
         …o ingresarlo a mano
       </button>

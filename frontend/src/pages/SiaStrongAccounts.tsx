@@ -25,9 +25,10 @@ function ActiveBadge({ active }: { active: boolean }) {
 }
 
 const vmCols: Column<SiaVmStrongAccount>[] = [
-  { key: "name", header: "Nombre", render: (r) => dash(r.name), sortValue: (r) => r.name },
+  { key: "name", mobile: "title", header: "Nombre", render: (r) => dash(r.name), sortValue: (r) => r.name },
   {
     key: "domain",
+    mobile: "subtitle",
     header: "Dominio",
     width: 160,
     render: (r) => (r.accountType === "local" ? "Cuenta local" : r.domain),
@@ -50,6 +51,7 @@ const vmCols: Column<SiaVmStrongAccount>[] = [
   },
   {
     key: "safe",
+    mobile: "meta",
     header: "Safe",
     width: 200,
     render: (r) => dash(r.linkedSafe),
@@ -57,6 +59,7 @@ const vmCols: Column<SiaVmStrongAccount>[] = [
   },
   {
     key: "active",
+    mobile: "badge",
     header: "Estado",
     width: 120,
     render: (r) => <ActiveBadge active={r.active} />,
@@ -64,6 +67,7 @@ const vmCols: Column<SiaVmStrongAccount>[] = [
   },
   {
     key: "type",
+    mobile: "meta",
     header: "Tipo",
     width: 190,
     defaultHidden: true,
@@ -72,9 +76,10 @@ const vmCols: Column<SiaVmStrongAccount>[] = [
 ];
 
 const dbCols: Column<SiaDbStrongAccount>[] = [
-  { key: "name", header: "Nombre", render: (r) => dash(r.name), sortValue: (r) => r.name },
+  { key: "name", mobile: "title", header: "Nombre", render: (r) => dash(r.name), sortValue: (r) => r.name },
   {
     key: "type",
+    mobile: "subtitle",
     header: "Tipo",
     width: 190,
     render: (r) => (r.type ? (SECRET_TYPE_LABEL[r.type] ?? r.type) : "—"),
@@ -82,6 +87,7 @@ const dbCols: Column<SiaDbStrongAccount>[] = [
   },
   {
     key: "username",
+    mobile: "meta",
     header: "Usuario",
     width: 160,
     render: (r) => dash(r.username ?? r.account),
@@ -89,6 +95,7 @@ const dbCols: Column<SiaDbStrongAccount>[] = [
   },
   {
     key: "databases",
+    mobile: "meta",
     header: "Bases de datos",
     width: 240,
     render: (r) =>
@@ -104,6 +111,7 @@ const dbCols: Column<SiaDbStrongAccount>[] = [
   },
   {
     key: "active",
+    mobile: "badge",
     header: "Estado",
     width: 120,
     render: (r) => <ActiveBadge active={r.active} />,
@@ -111,6 +119,7 @@ const dbCols: Column<SiaDbStrongAccount>[] = [
   },
   {
     key: "updatedAt",
+    mobile: "meta",
     header: "Modificada",
     width: 110,
     defaultHidden: true,

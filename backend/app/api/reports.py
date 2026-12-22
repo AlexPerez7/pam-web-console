@@ -4,6 +4,7 @@
 `GET /tenants/{id}/reports/{name}`          corre y devuelve {columns, rows, meta}
 `GET /tenants/{id}/reports/{name}/export`   lo mismo como archivo (csv|json|xlsx)
 `POST /tenants/{id}/reports/{name}/run-job` reportes "heavy" (Batch 4): encola un job
+                                            (`operator+`: consume la cuota compartida del tenant)
 `GET /tenants/{id}/reports/{name}/jobs/{job_id}`  estado/resultado del job
 
 Ver docs/specs/reportes.md.
@@ -42,10 +43,13 @@ catalog_router = APIRouter(prefix="/reports", tags=["reports"])
 router = APIRouter(prefix="/tenants/{tenant_id}", tags=["reports"])
 
 _viewer = require_tenant_access(OperatorRole.viewer)
+# Encolar un reporte pesado gasta la cuota del service account compartido del
+# tenant (pentest 2026-10-21, observación): un `viewer` sólo lee resultados.
+_operator = require_tenant_access(OperatorRole.operator)
 
 
 @catalog_router.get("")
-async def list_reports(_: Operator = Depends(current_operator)) -> list[dict]:
+async def list_reports(_: Operator = Depends(current_operator)) -> list[dict[str, Any]]:
     return [r.catalog() for r in REGISTRY.values()]
 
 
@@ -58,7 +62,7 @@ def _params_for(name: str, request: Request) -> dict[str, str]:
     }
 
 
-def _cell_extractor(kind: str, key: str) -> Callable[[dict], Any]:
+def _cell_extractor(kind: str, key: str) -> Callable[[dict[str, Any]], Any]:
     if kind == "date":
         return lambda row: epoch_iso(row.get(key))
     if kind == "bool":
@@ -66,12 +70,14 @@ def _cell_extractor(kind: str, key: str) -> Callable[[dict], Any]:
     return lambda row: row.get(key)
 
 
-def _cache_key(tenant_id: str, name: str, params: dict) -> str:
+def _cache_key(tenant_id: str, name: str, params: dict[str, Any]) -> str:
     h = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:12]
     return f"pam:report:{tenant_id}:{name}:{h}"
 
 
-async def _compute(tenant_id: str, name: str, params: dict, session: AsyncSession) -> ReportResult:
+async def _compute(
+    tenant_id: str, name: str, params: dict[str, Any], session: AsyncSession
+) -> ReportResult:
     report = REGISTRY[name]
     async with tenant_client(tenant_id, session) as (tenant, client):
         result = await report.run(client, report.run_params(tenant, params))
@@ -106,8 +112,8 @@ async def _run_report(
     session: AsyncSession,
     *,
     refresh: bool,
-    audit_extra: dict | None = None,
-) -> dict:
+    audit_extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if name not in REGISTRY:
         raise HTTPException(status_code=404, detail=f"reporte '{name}' no existe")
     report = REGISTRY[name]
@@ -118,7 +124,7 @@ async def _run_report(
         raise HTTPException(status_code=422, detail=f"faltan parámetros: {', '.join(missing)}")
 
     key = _cache_key(tenant_id, name, params)
-    data: dict | None = None
+    data: dict[str, Any] | None = None
     if not refresh:
         data = await cache.get_json(key)
         if data is not None:
@@ -126,7 +132,7 @@ async def _run_report(
 
     # "heavy" (Batch 4): no corre síncrono en un request HTTP -- si no hay
     # un resultado ya cacheado (de un job ya corrido vía POST .../run-job),
-    # no hay nada que devolver acá.
+    # no hay nada que devolver aquí.
     if data is None and report.heavy:
         raise HTTPException(
             status_code=501,
@@ -142,6 +148,9 @@ async def _run_report(
         except CyberArkError as e:
             await _audit(session, op, request, name, tenant_id, "error", {"error": str(e)})
             raise HTTPException(status_code=502, detail=str(e))
+        except ValueError as e:  # parámetro inválido (ej. fecha mal escrita)
+            await _audit(session, op, request, name, tenant_id, "error", {"error": str(e)})
+            raise HTTPException(status_code=422, detail=str(e))
         data = result_to_dict(result)
         data["cached"] = False
         data["generated_at"] = datetime.now(UTC).isoformat()
@@ -171,7 +180,7 @@ async def _audit(
     name: str,
     tenant_id: str,
     result: str,
-    detail: dict,
+    detail: dict[str, Any],
 ) -> None:
     await audit.record(
         session,
@@ -195,7 +204,7 @@ async def run_report(
     refresh: bool = Query(False),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _run_report(tenant_id, name, request, op, session, refresh=refresh)
 
 
@@ -204,9 +213,9 @@ async def run_report_job(
     tenant_id: str,
     name: str,
     request: Request,
-    op: Operator = Depends(_viewer),
+    op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Encola un reporte "heavy" (Batch 4: `target-inactivity`,
     `account-activity`) como job ARQ en vez de correrlo en el request --
     devuelve `{job_id}` para pollear con
@@ -242,7 +251,7 @@ async def report_job_status(
     name: str,
     job_id: str,
     op: Operator = Depends(_viewer),
-) -> dict:
+) -> dict[str, Any]:
     """Consulta el estado de un job encolado por `POST .../run-job`. No
     audita cada poll (sería ruido) -- el job en sí ya se auditó al
     encolarse y vuelve a auditarse al terminar

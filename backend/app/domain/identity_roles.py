@@ -21,7 +21,7 @@ from typing import Any
 from app.core.writeop import Plan
 
 
-def plan_identity_role_create(current: dict, changes: dict[str, Any]) -> Plan:
+def plan_identity_role_create(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     """`current` = `{"exists": bool}` (¿ya hay un rol con ese nombre, sin
     distinguir mayúsculas?). Si existe el plan queda sin efecto (no-op) con un
     aviso, igual que "ya es miembro" en `identity_role.member.add`."""
@@ -33,7 +33,7 @@ def plan_identity_role_create(current: dict, changes: dict[str, Any]) -> Plan:
                 f"ya existe un rol de Identity llamado '{changes['name']}'; no se crea otro."
             ],
         )
-    diff: list[dict] = [{"field": "nombre", "from": None, "to": changes["name"]}]
+    diff: list[dict[str, Any]] = [{"field": "nombre", "from": None, "to": changes["name"]}]
     if changes.get("description"):
         diff.append({"field": "descripción", "from": None, "to": changes["description"]})
     diff.append({"field": "tipo", "from": None, "to": "Static"})
@@ -75,7 +75,9 @@ def normalize_new_members(raw: Any) -> list[dict[str, str]]:
     return out
 
 
-def select_new_members(current: dict, changes: dict) -> tuple[list[dict[str, str]], list[str]]:
+def select_new_members(
+    current: dict[str, Any], changes: dict[str, Any]
+) -> tuple[list[dict[str, str]], list[str]]:
     """Los miembros pedidos que todavía no están en el rol + avisos por los
     que se omiten. `current` = `{"role_name": str, "members": [filas de
     GetRoleMembers]}` (ya resuelto por el `fetch` del endpoint). La usan el
@@ -93,7 +95,7 @@ def select_new_members(current: dict, changes: dict) -> tuple[list[dict[str, str
     return new, warnings
 
 
-def build_identity_role_member_add_plan(current: dict, changes: dict) -> Plan:
+def build_identity_role_member_add_plan(current: dict[str, Any], changes: dict[str, Any]) -> Plan:
     role_name = str(current.get("role_name") or "el rol")
     new, warnings = select_new_members(current, changes)
     if not new:

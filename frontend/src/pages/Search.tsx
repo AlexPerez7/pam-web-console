@@ -119,8 +119,9 @@ export default function Search() {
           <button
             key={r.value}
             onClick={() => setResource(r.value)}
+            aria-pressed={resource === r.value}
             className={cn(
-              "rounded-md px-3 py-1.5 text-sm transition-colors",
+              "rounded-md px-3 py-1.5 text-sm transition-colors max-md:h-10",
               resource === r.value
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted text-muted-foreground hover:text-foreground",
@@ -133,13 +134,19 @@ export default function Search() {
 
       <div className="flex max-w-xl gap-2">
         <Input
-          className="flex-1"
+          className="flex-1 max-md:h-11"
+          aria-label="Buscar"
+          enterKeyHint="search"
           placeholder="mínimo 2 caracteres"
           value={term}
           onChange={(e) => setTerm(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
         />
-        <Button onClick={submit} disabled={term.trim().length < 2 || q.isFetching}>
+        <Button
+          onClick={submit}
+          disabled={term.trim().length < 2 || q.isFetching}
+          className="max-md:h-11"
+        >
           {q.isFetching && <Loader2 className="animate-spin" />}
           Buscar
         </Button>
@@ -176,7 +183,7 @@ export default function Search() {
 
           {withHits.map((r) => (
             <Card key={r.tenant}>
-              <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
+              <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-navy-900">{r.tenant_name}</span>
                   <Badge variant="info">{r.count}</Badge>
@@ -195,7 +202,27 @@ export default function Search() {
                 )}
               </CardHeader>
               <CardContent>
-                <div className="rounded-lg border border-border">
+                {/* celular: una tarjeta por resultado (primera columna como
+                    título, el resto como "etiqueta: valor") */}
+                <ul className="divide-y divide-border rounded-lg border border-border md:hidden">
+                  {r.items.map((it, i) => {
+                    const [first, ...rest] = cols.cells(it);
+                    return (
+                      <li key={i} className="flex flex-col gap-1 px-3 py-2.5 text-sm">
+                        <span className="break-words font-medium">{first}</span>
+                        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
+                          {rest.map((c, j) => (
+                            <div key={j} className="contents">
+                              <dt className="text-muted-foreground">{cols.headers[j + 1]}</dt>
+                              <dd className="break-words">{c}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="hidden rounded-lg border border-border md:block">
                   <Table style={{ minWidth: 600 }}>
                     <TableHeader>
                       <TableRow>

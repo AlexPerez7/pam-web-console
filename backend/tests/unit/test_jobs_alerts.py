@@ -12,10 +12,20 @@ from sqlalchemy.pool import StaticPool
 
 import app.jobs.alerts as jobs_alerts
 from app.core.secrets import SecretStoreError
-from app.models import AlertState, ApprovalRequest, AuditLog, Base, Deployment, Tenant
+from app.models import (
+    AccountSnapshot,
+    AlertSetting,
+    AlertState,
+    ApprovalRequest,
+    AuditLog,
+    Base,
+    Deployment,
+    Tenant,
+)
 from app.vendor_status import VendorStatusError
 
 SNAPSHOTS: dict[str, dict] = {}
+SAFES: dict[str, list | None] = {}  # list_safes por tenant; None = falla la lectura
 VENDOR: dict = {}  # lo que devuelve fetch_summary; una excepción = status.cyberark.com caído
 SECRETS = {"globex": {"client_id": "x"}, "acme": {"client_id": "x"}}
 DELIVERY = {"ok": True}  # lo que devuelve notify.send; False = ningún canal entregó
@@ -31,6 +41,12 @@ class FakeClient:
 
     async def close(self) -> None:
         self.closed = True
+
+    async def list_safes(self) -> list:
+        safes = SAFES.get(self.tenant_id, [])
+        if safes is None:
+            raise RuntimeError("list_safes falló")
+        return safes
 
 
 def _ok_snapshot() -> dict:
@@ -48,6 +64,7 @@ async def env(monkeypatch):
     monkeypatch.setattr(jobs_alerts, "SessionLocal", maker)
 
     SNAPSHOTS.clear()
+    SAFES.clear()
     SNAPSHOTS["globex"] = _ok_snapshot()
     VENDOR.clear()
     VENDOR.update({"active_notices": [], "upcoming_notices": []})
@@ -85,7 +102,9 @@ async def env(monkeypatch):
     monkeypatch.setattr(jobs_alerts.notify, "send", fake_send)
     # Los tests de abajo asumen sin debounce (se abre y resuelve en una
     # corrida); los del debounce lo prenden con `_with_settings`.
-    _with_settings(monkeypatch, alerts_confirm_runs=1, alerts_resolve_runs=1)
+    _with_settings(
+        monkeypatch, alerts_confirm_runs=1, alerts_resolve_runs=1, alerts_disabled_rules=""
+    )
 
     async with maker() as session:
         session.add(
@@ -165,7 +184,7 @@ async def test_alerta_que_sigue_activa_mucho_tiempo_reenvia(env):
     # desde el último aviso, sin que el problema se haya resuelto
     async with env["maker"]() as session:
         row = (await session.execute(select(AlertState))).scalars().one()
-        row.last_notified_at = datetime.now(UTC) - timedelta(hours=25)
+        row.last_notified_at = datetime.now(UTC) - timedelta(hours=73)
         await session.commit()
 
     result = await jobs_alerts.check_alert_rules({})
@@ -327,7 +346,7 @@ async def test_aviso_del_fabricante_notifica_una_vez_y_no_recuerda(env):
     async with env["maker"]() as session:
         row = (await session.execute(select(AlertState))).scalars().one()
         assert row.tenant_id is None
-        row.last_notified_at = datetime.now(UTC) - timedelta(hours=25)
+        row.last_notified_at = datetime.now(UTC) - timedelta(hours=73)
         await session.commit()
 
     result = await jobs_alerts.check_alert_rules({})
@@ -394,6 +413,7 @@ async def test_aprobacion_pendiente_lleva_icono_y_link_si_hay_base_url(env, monk
 
     real = jobs_alerts.get_settings()
     monkeypatch.setattr(jobs_alerts, "get_settings", lambda: _S(real))
+    monkeypatch.setattr(jobs_alerts.notify, "get_settings", lambda: _S(real))
 
     async with env["maker"]() as session:
         session.add(
@@ -512,7 +532,7 @@ async def test_recordatorio_no_entregado_se_reintenta_sin_esperar_las_horas(env)
     await jobs_alerts.check_alert_rules({})
     async with env["maker"]() as session:
         row = (await session.execute(select(AlertState))).scalars().one()
-        row.last_notified_at = datetime.now(UTC) - timedelta(hours=25)
+        row.last_notified_at = datetime.now(UTC) - timedelta(hours=73)
         await session.commit()
 
     DELIVERY["ok"] = False
@@ -586,18 +606,24 @@ async def test_heartbeat_fuera_de_hora_o_desactivado_no_manda(env, monkeypatch):
 
 def test_sample_messages_cubre_los_tipos_y_se_marcan_como_prueba():
     msgs = jobs_alerts.sample_messages()
-    assert len(msgs) == 6
+    assert len(msgs) == 8
     assert all(n.title.startswith("[PRUEBA] ") for n in msgs)
     iconos = {n.title.removeprefix("[PRUEBA] ").split(" ")[0] for n in msgs}
-    assert iconos == {"🔴", "🟠", "⏳", "🛠️", "✅"}
+    assert iconos == {"🔴", "🟠", "⏳", "⏰", "🛠️", "✅"}
     assert {n.severity for n in msgs} == {"critical", "warning", "info", "good"}
     worse = jobs_alerts.sample_messages("worse")[0]
     assert "Empeoró" in worse.title
     vendor = jobs_alerts.sample_messages("vendor")[0]
     assert vendor.link_label == "Ver en status.cyberark.com"
+    export = jobs_alerts.sample_messages("auditexport")[0]
+    assert export.severity == "critical"
+    assert "audit log" in export.title
+    cert = jobs_alerts.sample_messages("cert")[0]
+    assert cert.severity == "warning"
+    assert "certificado TLS" in cert.title
 
 
-# --- Debounce, "empeoró" y severidad (docs/specs/alert-delivery.md) ---------
+# --- Debounce, "empeoró" y severidad (docs/specs/done/alert-delivery.md) ---------
 
 
 def _psm(connected: int, total: int = 13) -> dict:
@@ -805,3 +831,334 @@ async def test_instancia_vista_conectada_alerta_al_caer_aunque_su_login_sea_viej
     result = await jobs_alerts.check_alert_rules({})
     assert result["component_down"]["opened"] == 1
     assert "1/2" in env["sent"][-1][0]
+
+
+# --- reglas de inventario (docs/specs/alertas-pagina.md, corte 2) ---
+
+
+async def _add_accounts(env, rows: list[tuple[str, str, bool]]) -> None:
+    """(account_id, safe_name, gestión automática) en el tenant globex."""
+    async with env["maker"]() as session:
+        for acc_id, safe, auto in rows:
+            session.add(
+                AccountSnapshot(
+                    tenant_id="globex",
+                    account_id=acc_id,
+                    user_name=f"u{acc_id}",
+                    address="h",
+                    safe_name=safe,
+                    raw={"secretManagement": {"automaticManagementEnabled": auto}},
+                )
+            )
+        await session.commit()
+
+
+async def test_cuentas_sin_gestion_abre_una_alerta_por_tenant(env):
+    await _add_accounts(env, [("1", "S", True), ("2", "S", False), ("3", "S", False)])
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["unmanaged_account"] == {"opened": 1, "renotified": 0, "resolved": 0}
+    async with env["maker"]() as session:
+        (row,) = (
+            (
+                await session.execute(
+                    select(AlertState).where(AlertState.rule == "unmanaged_account")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert row.detail["count"] == 2
+    assert row.tenant_id == "globex"
+    # en silencio por defecto: se registra y se ve en /alerts, sin aviso
+    assert env["sent"] == []
+
+
+async def test_regla_de_inventario_avisa_si_no_esta_en_silencio(env, monkeypatch):
+    _with_settings(
+        monkeypatch, alerts_confirm_runs=1, alerts_resolve_runs=1, alerts_silent_rules=""
+    )
+    await _add_accounts(env, [("1", "S", False)])
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1
+    # sin re-aviso periódico: una segunda corrida no vuelve a notificar
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1
+
+
+async def test_safe_sin_cpm_abre_y_se_resuelve(env):
+    await _add_accounts(env, [("1", "Prod", True)])
+    SAFES["globex"] = [{"safeName": "Prod", "managingCPM": ""}]
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["safe_without_cpm"]["opened"] == 1
+
+    SAFES["globex"] = [{"safeName": "Prod", "managingCPM": "PasswordManager"}]
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["safe_without_cpm"]["resolved"] == 1
+
+
+async def test_si_no_se_pueden_leer_los_safes_no_se_resuelve_la_alerta(env):
+    await _add_accounts(env, [("1", "Prod", True)])
+    SAFES["globex"] = [{"safeName": "Prod", "managingCPM": ""}]
+    await jobs_alerts.check_alert_rules({})
+
+    SAFES["globex"] = None  # list_safes falla
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["safe_without_cpm"] == {"opened": 0, "renotified": 0, "resolved": 0}
+    async with env["maker"]() as session:
+        (row,) = (
+            (await session.execute(select(AlertState).where(AlertState.rule == "safe_without_cpm")))
+            .scalars()
+            .all()
+        )
+    assert row.resolved_at is None
+
+
+async def test_reglas_de_inventario_apagadas_se_purgan_y_no_se_evaluan(env, monkeypatch):
+    await _add_accounts(env, [("1", "Prod", False)])
+    SAFES["globex"] = [{"safeName": "Prod", "managingCPM": ""}]
+    await jobs_alerts.check_alert_rules({})
+    async with env["maker"]() as session:
+        assert (
+            len(
+                (await session.execute(select(AlertState).where(AlertState.rule.in_(INVENTARIO))))
+                .scalars()
+                .all()
+            )
+            == 2
+        )
+
+    _with_settings(
+        monkeypatch,
+        alerts_disabled_rules="unmanaged_account,safe_without_cpm",
+    )
+
+    async def boom(tenant):
+        raise AssertionError("no debe pedir los safes con la regla apagada")
+
+    monkeypatch.setattr(jobs_alerts, "_safes_for_alerts", boom)
+    result = await jobs_alerts.check_alert_rules({})
+    assert "unmanaged_account" not in result
+    assert "safe_without_cpm" not in result
+    async with env["maker"]() as session:
+        rows = (
+            (await session.execute(select(AlertState).where(AlertState.rule.in_(INVENTARIO))))
+            .scalars()
+            .all()
+        )
+    assert rows == []
+
+
+INVENTARIO = ("unmanaged_account", "safe_without_cpm")
+
+
+async def test_un_ajuste_de_la_ui_pisa_al_entorno(env, monkeypatch):
+    # el entorno apaga las dos reglas de inventario; la UI deja prendida la de cuentas
+    _with_settings(
+        monkeypatch,
+        alerts_confirm_runs=1,
+        alerts_resolve_runs=1,
+        alerts_disabled_rules="unmanaged_account,safe_without_cpm",
+    )
+    await _add_accounts(env, [("1", "S", False)])
+    result = await jobs_alerts.check_alert_rules({})
+    assert "unmanaged_account" not in result and "safe_without_cpm" not in result
+
+    async with env["maker"]() as session:
+        session.add(
+            AlertSetting(
+                key="disabled_rules",
+                value=["safe_without_cpm"],
+                updated_by="pa",
+                updated_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["unmanaged_account"]["opened"] == 1
+    assert "safe_without_cpm" not in result
+
+
+# --- reconocer y silenciar (docs/specs/alertas-reconocer-silenciar.md) ---
+
+
+async def _open_vault_alert(env) -> None:
+    SNAPSHOTS["globex"] = {"vault": {"available": True, "connected": False}, "components": []}
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1
+    async with env["maker"]() as session:
+        row = (await session.execute(select(AlertState))).scalars().one()
+        row.last_notified_at = datetime.now(UTC) - timedelta(hours=73)
+        await session.commit()
+
+
+async def test_alerta_reconocida_no_manda_sigue_activa(env):
+    await _open_vault_alert(env)
+    async with env["maker"]() as session:
+        row = (await session.execute(select(AlertState))).scalars().one()
+        row.acked_by, row.acked_at = "ana", datetime.now(UTC) - timedelta(hours=1)
+        await session.commit()
+
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["component_down"]["renotified"] == 0
+    assert len(env["sent"]) == 1
+
+
+async def test_el_reconocimiento_vencido_vuelve_a_avisar(env):
+    await _open_vault_alert(env)
+    async with env["maker"]() as session:
+        row = (await session.execute(select(AlertState))).scalars().one()
+        row.acked_by, row.acked_at = "ana", datetime.now(UTC) - timedelta(hours=25)
+        await session.commit()
+
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["component_down"]["renotified"] == 1
+    assert len(env["sent"]) == 2
+
+
+async def test_alerta_reconocida_avisa_igual_al_resolverse(env):
+    await _open_vault_alert(env)
+    async with env["maker"]() as session:
+        row = (await session.execute(select(AlertState))).scalars().one()
+        row.acked_by, row.acked_at = "ana", datetime.now(UTC)
+        await session.commit()
+    SNAPSHOTS["globex"] = _ok_snapshot()
+    await jobs_alerts.check_alert_rules({})
+    assert "Resuelta" in env["sent"][-1][0]
+
+
+async def _silence(env, **kw) -> None:
+    from app.models import AlertSilence
+
+    base = {
+        "rule": "component_down",
+        "tenant_id": "globex",
+        "target": None,
+        "reason": "mantenimiento",
+        "created_by": "ana",
+        "created_at": datetime.now(UTC),
+        "until": datetime.now(UTC) + timedelta(hours=2),
+    }
+    async with env["maker"]() as session:
+        session.add(AlertSilence(**(base | kw)))
+        await session.commit()
+
+
+async def test_alerta_silenciada_no_manda_nada_pero_queda_registrada_y_auditada(env):
+    await _silence(env)
+    SNAPSHOTS["globex"] = {"vault": {"available": True, "connected": False}, "components": []}
+    await jobs_alerts.check_alert_rules({})
+    await jobs_alerts.check_alert_rules({})
+    assert env["sent"] == []
+    async with env["maker"]() as session:
+        row = (await session.execute(select(AlertState))).scalars().one()
+        assert row.resolved_at is None and row.suppressed_silence_id is not None
+    assert await _actions(env, "alert.rule.opened") == 1
+    assert await _actions(env, "alert.rule.suppressed") == 1  # una sola vez
+
+    SNAPSHOTS["globex"] = _ok_snapshot()
+    await jobs_alerts.check_alert_rules({})
+    assert env["sent"] == []  # tampoco la resuelta
+
+
+async def test_silencio_vencido_o_cancelado_no_aplica(env):
+    await _silence(env, until=datetime.now(UTC) - timedelta(minutes=1))
+    await _silence(env, cancelled_at=datetime.now(UTC), cancelled_by="ana")
+    SNAPSHOTS["globex"] = {"vault": {"available": True, "connected": False}, "components": []}
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1
+
+
+async def test_silencio_de_un_target_no_calla_a_los_demas(env):
+    await _silence(env, target="PSM")
+    SNAPSHOTS["globex"] = {"vault": {"available": True, "connected": False}, "components": []}
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1
+
+
+# --- palabras a ignorar en avisos del fabricante ---
+
+
+def _epm_notice(id_: str = "e1") -> dict:
+    n = _notice(id_, "planned", "future")
+    n["subject"] = "EPM SaaS for Government Maintenance"
+    n["begins_at"] = "2026-10-18T20:00:00.000Z"
+    return n
+
+
+async def test_aviso_del_fabricante_con_palabra_ignorada_no_alerta(env, monkeypatch):
+    _with_settings(
+        monkeypatch,
+        alerts_confirm_runs=1,
+        alerts_resolve_runs=1,
+        alerts_vendor_ignored_keywords="epm",  # sin distinguir mayúsculas
+    )
+    VENDOR["upcoming_notices"] = [_epm_notice(), _notice("m2", "planned", "future")]
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["vendor_status"]["opened"] == 1
+    assert len(env["sent"]) == 1
+    assert "EPM" not in env["sent"][0][0]
+
+
+async def test_alerta_abierta_que_pasa_a_ignorada_se_borra_sin_avisar(env, monkeypatch):
+    VENDOR["upcoming_notices"] = [_epm_notice()]
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1  # se abrió antes de ignorar la palabra
+
+    _with_settings(
+        monkeypatch,
+        alerts_confirm_runs=1,
+        alerts_resolve_runs=1,
+        alerts_vendor_ignored_keywords="EPM",
+    )
+    await jobs_alerts.check_alert_rules({})
+    assert len(env["sent"]) == 1  # sin "resuelta" a Teams
+    async with env["maker"]() as session:
+        assert (await session.execute(select(AlertState))).scalars().all() == []
+
+
+async def _segmento_hace(env, horas: float) -> None:
+    async with env["maker"]() as session:
+        session.add(
+            AuditLog(
+                ts=datetime.now(UTC) - timedelta(hours=horas),
+                operator="system",
+                role="system",
+                action="audit.worm.segment",
+                result="ok",
+                detail={},
+                hash="h" * 64,
+            )
+        )
+        await session.commit()
+
+
+async def test_export_del_audit_atrasado_abre_alerta_critica(env, monkeypatch):
+    _with_settings(monkeypatch, audit_export_age_recipient="age1xxxx")
+    await _segmento_hace(env, 40)
+
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["audit_export_stale"] == {"opened": 1, "renotified": 0, "resolved": 0}
+    assert any("audit log" in title for title, _ in env["sent"])
+
+    async with env["maker"]() as session:
+        row = (
+            await session.execute(select(AlertState).where(AlertState.rule == "audit_export_stale"))
+        ).scalar_one()
+        assert row.tenant_id is None
+        assert row.target == "audit-export"
+
+
+async def test_export_del_audit_se_resuelve_con_un_segmento_nuevo(env, monkeypatch):
+    _with_settings(monkeypatch, audit_export_age_recipient="age1xxxx")
+    await _segmento_hace(env, 40)
+    await jobs_alerts.check_alert_rules({})
+
+    await _segmento_hace(env, 1)
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["audit_export_stale"]["resolved"] == 1
+
+
+async def test_export_del_audit_apagado_no_alerta(env, monkeypatch):
+    _with_settings(monkeypatch, audit_export_age_recipient="")
+    result = await jobs_alerts.check_alert_rules({})
+    assert result["audit_export_stale"] == {"opened": 0, "renotified": 0, "resolved": 0}

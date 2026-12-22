@@ -160,7 +160,7 @@ async def env(session, monkeypatch):
     fake = FakeClient()
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         tenant = await sess.get(Tenant, tenant_id)
         yield (tenant, fake)
 
@@ -203,6 +203,17 @@ async def env(session, monkeypatch):
             compliance_stale_days=30,
         )
     )
+    session.add(
+        Tenant(
+            id="umbrella",
+            name="Umbrella",
+            client="Umbrella",
+            deployment=Deployment.privilege_cloud,
+            pvwa_url="https://x",
+            secret_ref="umbrella",
+            compliance_stale_days=30,
+        )
+    )
     tenant_admin = Operator(
         username="ta", password_hash=security.hash_password("x"), role=OperatorRole.tenant_admin
     )
@@ -219,6 +230,9 @@ async def env(session, monkeypatch):
             RoleAssignment(operator_id=operator.id, tenant_id="lab", role=OperatorRole.operator),
             RoleAssignment(
                 operator_id=tenant_admin.id, tenant_id="initech", role=OperatorRole.tenant_admin
+            ),
+            RoleAssignment(
+                operator_id=tenant_admin.id, tenant_id="umbrella", role=OperatorRole.tenant_admin
             ),
         ]
     )
@@ -288,6 +302,33 @@ def test_export_itti_usa_el_mismo_layout_generico_que_cualquier_tenant(env):
     assert r_base.status_code == r_itti.status_code == 200
     assert "activityUsedChart" in r_base.text
     assert "activityUsedChart" in r_itti.text
+
+
+def test_export_umbrella_agrega_tabla_de_detalle_de_cuentas(env):
+    """Umbrella trae un parcial propio (clientes/umbrella) con una tabla extra
+    en Accounts; el resto de los tenants no la muestra."""
+
+    async def members(safe_id: str) -> list:
+        return [{"safeName": safe_id, "memberName": "bob@umbrella.example", "memberType": "User"}]
+
+    env["fake"].safe_members = members
+    env["fake"].accounts[0] = {
+        **env["fake"].accounts[0],
+        "remoteMachinesAccess": {
+            "remoteMachines": "172.20.0.19",
+            "accessRestrictedToRemoteMachines": True,
+        },
+    }
+    r = env["client"].post("/tenants/umbrella/reports/itr/export", json={})
+    assert r.status_code == 200
+    assert 'id="accountsDetailTable"' in r.text
+    assert "accountsDetailExportBtn" in r.text
+    assert "172.20.0.19" in r.text
+    assert "bob@umbrella.example" in r.text
+    assert "VERDADERO" in r.text
+
+    r_base = env["client"].post("/tenants/lab/reports/itr/export", json={})
+    assert 'id="accountsDetailTable"' not in r_base.text
 
 
 def test_export_reason_opcional(env):
@@ -611,3 +652,30 @@ def test_export_infra_json_invalido_no_rompe_el_reporte(env):
     assert r.status_code == 200
     assert "psm01" in r.text
     assert "HealthCheck_roto_20260918.json" in r.text
+
+
+async def test_export_manual_queda_guardado_en_el_historial(env, session):
+    from app.itr import runs
+    from app.models import ItrReportRun
+
+    r = env["client"].post("/tenants/lab/reports/itr/export", json={})
+    assert r.status_code == 200
+    rows = (await session.execute(select(ItrReportRun))).scalars().all()
+    assert len(rows) == 1
+    run = rows[0]
+    assert (run.tenant_id, run.status, run.trigger, run.requested_by) == (
+        "lab",
+        "ok",
+        "manual",
+        "ta",
+    )
+    saved = await session.scalar(select(ItrReportRun.html_gz).where(ItrReportRun.id == run.id))
+    assert runs.decompress_html(saved or b"") == r.content
+
+
+async def test_export_con_error_no_guarda_nada(env, session):
+    from app.models import ItrReportRun
+
+    env["fake"].fail_accounts = NotFound("no se pudo listar accounts")
+    env["client"].post("/tenants/lab/reports/itr/export", json={})
+    assert (await session.execute(select(ItrReportRun))).scalars().all() == []

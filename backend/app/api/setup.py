@@ -6,6 +6,8 @@ docs/specs/setup-connector-management.md.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +34,9 @@ _SIA_FORBIDDEN = (
 )
 
 
-async def _cached(tenant_id: str, kind: str, fetch) -> dict:
+async def _cached(
+    tenant_id: str, kind: str, fetch: Callable[[], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
     key = f"setup:{kind}:{tenant_id}"
     hit = await cache.get_json(key)
     if hit is not None:
@@ -42,7 +46,7 @@ async def _cached(tenant_id: str, kind: str, fetch) -> dict:
     return data
 
 
-async def _cm_data(client: CyberArkClient) -> dict:
+async def _cm_data(client: CyberArkClient) -> dict[str, Any]:
     connectors, pools = await asyncio.gather(
         client.list_connectors(), client.list_connector_pools()
     )
@@ -54,12 +58,12 @@ async def list_connectors(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         if not client.connector_management_url:
             raise HTTPException(status_code=409, detail=_NO_CM_URL)
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             data = await _cached(tenant_id, "cm", lambda: _cm_data(client))
             return connector_rows(data["connectors"], data["pools"])
 
@@ -72,12 +76,12 @@ async def list_connector_pools(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         if not client.connector_management_url:
             raise HTTPException(status_code=409, detail=_NO_CM_URL)
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             data = await _cached(tenant_id, "cm", lambda: _cm_data(client))
             return pool_rows(data["pools"], data["connectors"])
 
@@ -90,15 +94,15 @@ async def list_sia_connectors(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         if not client.sia_connector_url:
             raise HTTPException(status_code=409, detail=_NO_SIA_URL)
 
-        async def fetch() -> dict:
+        async def fetch() -> dict[str, Any]:
             return {"items": await client.list_sia_connectors()}
 
-        async def rows_fn() -> list:
+        async def rows_fn() -> list[Any]:
             try:
                 data = await _cached(tenant_id, "sia", fetch)
             except Forbidden as e:

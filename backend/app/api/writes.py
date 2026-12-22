@@ -1,18 +1,22 @@
 """Operaciones de escritura de Fase 2 y Fase 3.
 
-Fase 2: toda escritura pasa por `app.core.writeop.run_write`: gating por
-feature-flag del tenant, RBAC `operator+` efectivo, `dry-run` + diff,
-`reason` obligatoria, rate-limit, y auditoría con before/after. Ver
-`docs/specs/done/fase-2-escritura.md`.
+Fase 2: toda escritura pasa por `app.core.writeop.run_write`: `dry-run` +
+diff, `reason` obligatoria, rate-limit, y auditoría con before/after. El
+único freno es el rol RBAC efectivo mínimo del endpoint (`operator+` en
+Fase 2); no hay feature-flags por tenant desde el 2026-09-22
+(`docs/decisiones/0001-gating-por-rol.md`). Ver
+`docs/specs/done/fase-2-escritura.md` y la lista de pasos de
+`app/api/AGENTS.md`.
 
 Fase 3 (`safe.member.update` / `safe.member.remove` / `safe.update` /
-`account.delete` / `safe.delete` / `platform.psm.update`): la misma
-maquinaria, más RBAC `approver+` y confirmación reforzada
-(`Plan.confirm_phrase` + `confirm` en el body). Ver
+`account.delete` / `safe.delete` / `platform.psm.update`, entre otras): la
+misma maquinaria, más RBAC `approver+`, confirmación reforzada
+(`Plan.confirm_phrase` + `confirm` en el body) y aprobación de un segundo
+operador. Ver
 `docs/specs/done/safe-member-edit.md`, `docs/specs/done/safe-update.md`,
-`docs/specs/account-safe-delete.md` (`account.delete` guarda un backup
+`docs/specs/done/account-safe-delete.md` (`account.delete` guarda un backup
 cifrado antes de borrar — ver `app.core.backups` y `app.api.backups` para
-listar/revelar/restaurar) y `docs/specs/platform-psm-migration.md`
+listar/revelar/restaurar) y `docs/specs/done/platform-psm-migration.md`
 (`platform.psm.update`: backup + verificación + rollback automático ante
 un bug conocido de CyberArk).
 """
@@ -20,6 +24,7 @@ un bug conocido de CyberArk).
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -30,6 +35,7 @@ from app.config import get_settings
 from app.core import audit, cache
 from app.core.backups import BackupCryptoError, save_account_backup, save_platform_backup
 from app.core.deps import require_tenant_access
+from app.core.snapshots import safe_snapshot_payload
 from app.core.tenants import tenant_client
 from app.core.writeop import MIN_REASON_LEN, Plan, run_write
 from app.cyberark import Conflict, CyberArkClient, CyberArkError, Forbidden, NotFound
@@ -77,13 +83,19 @@ from app.domain.platforms import (
 )
 from app.domain.safe_permissions import PRESET_KEYS
 from app.domain.safes import (
+    COPY_STATUS_OK,
+    build_member_copy_row,
     build_safe_create_body,
     build_safe_delete_plan,
     build_safe_member_plan,
     build_safe_member_remove_plan,
     build_safe_member_update_plan,
     build_safe_update_plan,
+    direct_memberships,
+    explain_member_add_error,
     find_member,
+    grants_admin,
+    member_permissions,
     plan_safe_create,
     safe_member_body,
     safe_member_update_body,
@@ -99,6 +111,7 @@ from app.domain.users import (
     plan_user_create,
 )
 from app.models import Operator, OperatorRole, Tenant
+from app.reports.user_access import identity_roles_of, match_memberships, vault_groups_of
 
 router = APIRouter(prefix="/tenants/{tenant_id}", tags=["writes"])
 
@@ -108,14 +121,14 @@ _tenant_admin = require_tenant_access(OperatorRole.tenant_admin)  # account.reve
 
 
 class AccountUpdateIn(BaseModel):
-    changes: dict = Field(default_factory=dict)
+    changes: dict[str, Any] = Field(default_factory=dict)
     dry_run: bool = True
     reason: str | None = None
 
 
 class AccountBulkUpdateIn(BaseModel):
     account_ids: list[str] = Field(min_length=1)
-    changes: dict = Field(default_factory=dict)
+    changes: dict[str, Any] = Field(default_factory=dict)
     dry_run: bool = True
     reason: str | None = None
 
@@ -199,6 +212,50 @@ class SafeMemberAddIn(BaseModel):
     changes: SafeMemberChanges
     dry_run: bool = True
     reason: str | None = None
+
+
+class SafeMemberBulkPreviewIn(BaseModel):
+    """Agregar el MISMO miembro (mismos permisos) a varias safes."""
+
+    safe_ids: list[str] = Field(min_length=1)
+    changes: SafeMemberChanges
+
+
+class SafeMemberBulkIn(SafeMemberBulkPreviewIn):
+    reason: str
+    # sin Plan.confirm_phrase (no aplica a N objetos) -- confirmación manual:
+    # debe repetir el nombre exacto del miembro.
+    confirm: str | None = None
+
+
+class SafeMemberTarget(BaseModel):
+    """Destino de `safe.member.copy`: a quién se le copian las membresías."""
+
+    member_name: str = Field(min_length=1)
+    member_type: Literal["User", "Group", "Role"] = "User"
+    search_in: str = "Vault"
+
+
+class _SafeMemberCopyBase(BaseModel):
+    source_member: str = Field(min_length=1)
+    targets: list[SafeMemberTarget] = Field(min_length=1)
+    copy_expiration: bool = False
+
+
+class SafeMemberCopyPreviewIn(_SafeMemberCopyBase):
+    """Copiar las membresías directas de `source_member` a `targets`.
+    `safe_ids=None` = todas las safes donde el origen es miembro directo."""
+
+    safe_ids: list[str] | None = None
+
+
+class SafeMemberCopyIn(_SafeMemberCopyBase):
+    """`safe_ids` obligatorio (lo que quedó tildado en el preview).
+    Confirmación manual: `confirm` = nombre exacto del miembro origen."""
+
+    safe_ids: list[str] = Field(min_length=1)
+    reason: str
+    confirm: str | None = None
 
 
 class SafeMemberUpdateChanges(BaseModel):
@@ -317,7 +374,7 @@ class SafeCreateIn(BaseModel):
 
 class SafeUpdateChanges(BaseModel):
     """Fase 3: sólo lo que el roadmap pide — descripción, CPM, retención,
-    OLAC. No incluye `safe_name` (no se puede renombrar por acá)."""
+    OLAC. No incluye `safe_name` (no se puede renombrar por aquí)."""
 
     description: str | None = None
     managing_cpm: str | None = None
@@ -344,11 +401,11 @@ async def account_update(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client: CyberArkClient) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_account(account_id)
 
-    async def apply(client: CyberArkClient, plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, plan: Plan) -> dict[str, Any]:
         return await client.update_account(account_id, plan.patch)
 
     return await run_write(
@@ -374,7 +431,7 @@ async def account_bulk_update(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Editar metadata (`name`/`address`/`userName`) de VARIAS cuentas a la
     vez con el mismo valor — equivalente al tilde-múltiple + Editar de la
     vista clásica del PVWA. Ej.: 5 cuentas de firewall que hay que
@@ -385,14 +442,14 @@ async def account_bulk_update(
     `writeop.run_write` (`PAM_WRITE_OBJECT_CAP`) limita cuántas cuentas
     entran en un solo pedido."""
     account_ids = list(dict.fromkeys(body.account_ids))  # dedup, preserva orden
-    fetched: dict[str, dict] = {}
+    fetched: dict[str, dict[str, Any]] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         for aid in account_ids:
             fetched[aid] = await client.get_account(aid)
         return fetched
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         updated: list[str] = []
         for aid in account_ids:
             sub = build_account_plan(fetched[aid], body.changes)
@@ -424,7 +481,7 @@ async def account_bulk_cpm(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Cambiar/verificar/reconciliar VARIAS cuentas a la vez con el CPM —
     equivalente al tilde-múltiple + Change/Verify/Reconcile de la vista
     clásica del PVWA. Mismo RBAC `operator+` y misma audit action
@@ -438,17 +495,17 @@ async def account_bulk_cpm(
     account_ids = list(dict.fromkeys(body.account_ids))  # dedup, preserva orden
     action = body.action
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         accounts = await asyncio.gather(*(client.get_account(aid) for aid in account_ids))
         return dict(zip(account_ids, accounts, strict=True))
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         trigger = getattr(client, f"{action}_account")
         results = await asyncio.gather(
             *(trigger(aid) for aid in account_ids), return_exceptions=True
         )
         triggered: list[str] = []
-        failed: list[dict] = []
+        failed: list[dict[str, Any]] = []
         for aid, res in zip(account_ids, results, strict=True):
             if isinstance(res, CyberArkError):
                 failed.append({"account_id": aid, "error": str(res)})
@@ -489,11 +546,11 @@ async def _cpm(
     request: Request,
     op: Operator,
     session: AsyncSession,
-) -> dict:
-    async def fetch(client: CyberArkClient) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_account(account_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await getattr(client, f"{action}_account")(account_id)
 
     return await run_write(
@@ -520,14 +577,14 @@ async def safe_member_add(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     changes = body.changes.model_dump()
     member_body = safe_member_body(changes)
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return {"members": await client.safe_members(safe_id)}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.add_safe_member(safe_id, member_body)
 
     return await run_write(
@@ -546,8 +603,526 @@ async def safe_member_add(
     )
 
 
-async def _fetch_member(client: CyberArkClient, safe_id: str, member_name: str) -> dict:
-    """Fase 3: trae los miembros y resuelve el puntual — `NotFound` acá
+@router.post("/safes/members/bulk-add/preview")
+async def safe_member_bulk_add_preview(
+    tenant_id: str,
+    body: SafeMemberBulkPreviewIn,
+    op: Operator = Depends(_operator),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Previsualiza agregar el MISMO miembro a VARIAS safes de una. Un diff por
+    safe (mismo `build_safe_member_plan` que el alta individual), sin tocar
+    CyberArk. Ver `safe_member_bulk_add` y `docs/specs/done/safe-member-bulk-add.md`."""
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail=f"tenant '{tenant_id}' no existe")
+
+    safe_ids = list(dict.fromkeys(body.safe_ids))  # dedup, preserva orden
+    cap = get_settings().write_object_cap
+    if len(safe_ids) > cap:
+        raise HTTPException(
+            status_code=409, detail=f"se eligieron {len(safe_ids)} safes (máx {cap} por lote)"
+        )
+
+    changes = body.changes.model_dump()
+    results: list[dict[str, Any]] = []
+    async with tenant_client(tenant_id, session) as (_, client):
+
+        async def _preview(sid: str) -> None:
+            try:
+                members = await client.safe_members(sid)
+            except (NotFound, Forbidden) as e:
+                results.append({"safe_id": sid, "ok": False, "error": str(e)})
+                return
+            if find_member(members, str(changes["member_name"])) is not None:
+                results.append({"safe_id": sid, "ok": False, "error": "ya es miembro"})
+                return
+            plan = build_safe_member_plan({"members": members}, changes)
+            results.append(
+                {"safe_id": sid, "ok": True, "diff": plan.diff, "warnings": plan.warnings}
+            )
+
+        # sólo lecturas aquí: correrlas en paralelo es seguro
+        await asyncio.gather(*[_preview(sid) for sid in safe_ids])
+
+    results.sort(key=lambda r: safe_ids.index(r["safe_id"]))
+    valid = sum(1 for r in results if r["ok"])
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="safe.member.add.bulk.preview",
+        result="ok",
+        tenant_id=tenant_id,
+        detail={
+            "member_name": changes["member_name"],
+            "total": len(safe_ids),
+            "valid": valid,
+        },
+    )
+    await session.commit()
+    return {
+        "total": len(safe_ids),
+        "valid": valid,
+        "invalid": len(safe_ids) - valid,
+        "rows": results,
+    }
+
+
+@router.post("/safes/members/bulk-add")
+async def safe_member_bulk_add(
+    tenant_id: str,
+    body: SafeMemberBulkIn,
+    request: Request,
+    op: Operator = Depends(_operator),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Ejecuta agregar el MISMO miembro a VARIAS safes. Cada safe es
+    independiente: una que falla (ya es miembro, sin derechos, borrada) no
+    aborta el lote. Secuencial, no `asyncio.gather`, porque cada safe audita y
+    commitea sobre la misma `AsyncSession`. Auditado una fila `safe.member.add`
+    por safe (para que el historial de cada safe quede completo) más un
+    resumen `safe.member.add.bulk`. Sin `Plan.confirm_phrase`: `confirm` debe
+    repetir el nombre exacto del miembro. RBAC `operator+`, igual que el alta
+    individual."""
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail=f"tenant '{tenant_id}' no existe")
+
+    reason = (body.reason or "").strip()
+    if len(reason) < MIN_REASON_LEN:
+        raise HTTPException(
+            status_code=422, detail=f"'reason' es obligatoria (mínimo {MIN_REASON_LEN} caracteres)"
+        )
+
+    changes = body.changes.model_dump()
+    member_name = str(changes["member_name"])
+    source_ip = request.client.host if request.client else None
+    if (body.confirm or "") != member_name:
+        await audit.record(
+            session,
+            operator=op.username,
+            role=op.role.value,
+            action="safe.member.add.bulk",
+            result="denied",
+            tenant_id=tenant_id,
+            detail={"reason": "confirm_mismatch"},
+            source_ip=source_ip,
+        )
+        await session.commit()
+        raise HTTPException(
+            status_code=422,
+            detail="la confirmación no coincide — debe ser el nombre exacto del miembro",
+        )
+
+    safe_ids = list(dict.fromkeys(body.safe_ids))
+    cap = get_settings().write_object_cap
+    if len(safe_ids) > cap:
+        raise HTTPException(
+            status_code=409, detail=f"se eligieron {len(safe_ids)} safes (máx {cap} por lote)"
+        )
+
+    member_body = safe_member_body(changes)
+    added: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+
+    async def _audit_one(sid: str, result: str, detail: dict[str, Any]) -> None:
+        await audit.record(
+            session,
+            operator=op.username,
+            role=op.role.value,
+            action="safe.member.add",
+            result=result,
+            tenant_id=tenant_id,
+            target=sid,
+            dry_run=False,
+            source_ip=source_ip,
+            detail={"bulk": True, "reason": reason, **detail},
+        )
+        await session.commit()
+
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
+        for sid in safe_ids:
+            try:
+                members = await client.safe_members(sid)
+                if find_member(members, member_name) is not None:
+                    failed.append({"safe_id": sid, "error": "ya es miembro"})
+                    continue
+                plan = build_safe_member_plan({"members": members}, changes)
+                await client.add_safe_member(sid, member_body)
+            except CyberArkError as e:
+                failed.append({"safe_id": sid, "error": explain_member_add_error(str(e))})
+                await _audit_one(sid, "error", {"error": str(e), "phase": "apply"})
+                continue
+            added.append({"safe_id": sid})
+            await _audit_one(sid, "ok", {"diff": plan.diff, "effect": plan.effect})
+
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="safe.member.add.bulk",
+        result="ok",
+        tenant_id=tenant_id,
+        source_ip=source_ip,
+        detail={
+            "member_name": member_name,
+            "reason": reason,
+            "total": len(safe_ids),
+            "added": len(added),
+            "failed": len(failed),
+            "failed_rows": failed,
+        },
+    )
+    await session.commit()
+    return {"total": len(safe_ids), "added": added, "failed": failed}
+
+
+# --- copiar membresías de un usuario a otros (safe.member.copy) ---------- #
+# Ver `docs/specs/safe-member-copy.md`.
+
+
+def _copy_targets(body: _SafeMemberCopyBase) -> list[dict[str, Any]]:
+    """Destinos deduplicados (sin mayúsculas). `422` si alguno es el origen
+    (R12)."""
+    source = body.source_member.strip().lower()
+    seen: set[str] = set()
+    targets: list[dict[str, Any]] = []
+    for t in body.targets:
+        key = t.member_name.strip().lower()
+        if key == source:
+            raise HTTPException(
+                status_code=422,
+                detail=f"'{t.member_name}' es el mismo miembro origen; elija otro destino",
+            )
+        if key in seen:
+            continue
+        seen.add(key)
+        targets.append(t.model_dump())
+    return targets
+
+
+def _check_copy_cap(pairs: int) -> None:
+    cap = get_settings().member_copy_cap
+    if pairs > cap:
+        raise HTTPException(
+            status_code=409,
+            detail=f"son {pairs} pares safe-destino (máx {cap} por lote); "
+            "reduzca las safes o los destinos",
+        )
+
+
+def _now_epoch() -> int:
+    return int(datetime.now(tz=UTC).timestamp())
+
+
+@router.post("/safes/members/copy/preview")
+async def safe_member_copy_preview(
+    tenant_id: str,
+    body: SafeMemberCopyPreviewIn,
+    op: Operator = Depends(_operator),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Previsualiza copiar las membresías DIRECTAS de `source_member` a los
+    destinos: una fila por par safe-destino, sin tocar CyberArk. Lista
+    aparte las safes a las que el origen llega por rol de Identity o grupo
+    (no se copian). Recorre los miembros de todas las safes del tenant
+    (mismo fan-out que el reporte `user-access`)."""
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail=f"tenant '{tenant_id}' no existe")
+
+    targets = _copy_targets(body)
+    source = body.source_member.strip()
+
+    async with tenant_client(tenant_id, session) as (_, client):
+
+        async def _users() -> list[dict[str, Any]]:
+            try:
+                return await client.list_users()
+            except CyberArkError:
+                return []
+
+        async def _members(sid: str) -> tuple[str, list[Any]]:
+            try:
+                return sid, await client.safe_members(sid)
+            except CyberArkError:
+                return sid, []
+
+        (roles, roles_warning), vault_users, safes = await asyncio.gather(
+            identity_roles_of(client, source), _users(), client.list_safes()
+        )
+        names: dict[str, str] = {}
+        for s in safes:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("safeUrlId") or s.get("safeName") or "")
+            if sid:
+                names[sid] = str(s.get("safeName") or sid)
+        # sólo lecturas: en paralelo (la concurrencia real la acota el cliente)
+        members_by_safe = dict(await asyncio.gather(*(_members(sid) for sid in names)))
+
+    direct = direct_memberships(source, members_by_safe)
+    groups = vault_groups_of(source, vault_users)
+
+    def _name(sid: str) -> str:
+        return names.get(sid) or sid
+
+    def _by_name(sid: str) -> str:
+        return _name(sid).lower()
+
+    inherited = [
+        {"safe_id": sid, "safe_name": _name(sid), "via": entry["via"]}
+        for sid, entry in match_memberships(source, roles, groups, members_by_safe).items()
+        if sid not in direct
+    ]
+    inherited.sort(key=lambda r: str(r["safe_name"]).lower())
+
+    if body.safe_ids is None:
+        selected = sorted(direct, key=_by_name)
+    else:
+        selected = [sid for sid in dict.fromkeys(body.safe_ids) if sid in direct]
+
+    now = _now_epoch()
+    rows: list[dict[str, Any]] = []
+    for sid in selected:
+        for t in targets:
+            row = build_member_copy_row(
+                members_by_safe[sid],
+                direct[sid],
+                t,
+                copy_expiration=body.copy_expiration,
+                now=now,
+            )
+            row.pop("changes")
+            rows.append(
+                {
+                    "safe_id": sid,
+                    "safe_name": _name(sid),
+                    "target": t["member_name"],
+                    **row,
+                }
+            )
+
+    direct_rows: list[dict[str, Any]] = [
+        {
+            "safe_id": sid,
+            "safe_name": _name(sid),
+            "permissions": [k for k, v in member_permissions(direct[sid]).items() if v],
+            "expiration": direct[sid].get("membershipExpirationDate"),
+            "admin": grants_admin(direct[sid]),
+        }
+        for sid in sorted(direct, key=_by_name)
+    ]
+    warnings: list[str] = []
+    if roles_warning:
+        warnings.append(f"accesos heredados incompletos: {roles_warning}")
+    admin_safes = [
+        str(r["safe_name"]) for r in direct_rows if r["admin"] and r["safe_id"] in selected
+    ]
+    if admin_safes:
+        warnings.append(
+            "en estas safes el origen puede cambiar la configuración y los permisos "
+            "(manageSafe / manageSafeMembers), y los destinos recibirían lo mismo: "
+            + ", ".join(admin_safes)
+        )
+
+    valid = sum(1 for r in rows if r["ok"])
+    cap = get_settings().member_copy_cap
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="safe.member.copy.preview",
+        result="ok",
+        tenant_id=tenant_id,
+        detail={
+            "source_member": source,
+            "targets": [t["member_name"] for t in targets],
+            "direct": len(direct),
+            "inherited": len(inherited),
+            "pairs": len(rows),
+            "valid": valid,
+        },
+    )
+    await session.commit()
+    return {
+        "source_member": source,
+        "targets": [t["member_name"] for t in targets],
+        "total": len(rows),
+        "valid": valid,
+        "skipped": len(rows) - valid,
+        "cap": cap,
+        "over_cap": len(rows) > cap,
+        "direct": direct_rows,
+        "inherited": inherited,
+        "rows": rows,
+        "warnings": warnings,
+    }
+
+
+@router.post("/safes/members/copy")
+async def safe_member_copy(
+    tenant_id: str,
+    body: SafeMemberCopyIn,
+    request: Request,
+    op: Operator = Depends(_operator),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Copia las membresías directas de `source_member` a los destinos en las
+    `safe_ids` elegidas. Por safe re-lee los miembros y toma los permisos
+    ACTUALES del origen; sólo agrega (los destinos que ya son miembros se
+    saltean, R4). Secuencial: cada par audita y commitea sobre la misma
+    `AsyncSession`. Audit: una fila `safe.member.add` por par (`copy: true`)
+    más el resumen `safe.member.copy`. RBAC `operator+`, como el alta."""
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail=f"tenant '{tenant_id}' no existe")
+
+    reason = (body.reason or "").strip()
+    if len(reason) < MIN_REASON_LEN:
+        raise HTTPException(
+            status_code=422, detail=f"'reason' es obligatoria (mínimo {MIN_REASON_LEN} caracteres)"
+        )
+
+    source = body.source_member.strip()
+    source_ip = request.client.host if request.client else None
+    if (body.confirm or "").strip() != source:
+        await audit.record(
+            session,
+            operator=op.username,
+            role=op.role.value,
+            action="safe.member.copy",
+            result="denied",
+            tenant_id=tenant_id,
+            detail={"reason": "confirm_mismatch"},
+            source_ip=source_ip,
+        )
+        await session.commit()
+        raise HTTPException(
+            status_code=422,
+            detail="la confirmación no coincide — debe ser el nombre exacto del miembro origen",
+        )
+
+    targets = _copy_targets(body)
+    safe_ids = list(dict.fromkeys(body.safe_ids))
+    _check_copy_cap(len(safe_ids) * len(targets))
+
+    added: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    now = _now_epoch()
+
+    async def _audit_pair(sid: str, member: str, result: str, detail: dict[str, Any]) -> None:
+        await audit.record(
+            session,
+            operator=op.username,
+            role=op.role.value,
+            action="safe.member.add",
+            result=result,
+            tenant_id=tenant_id,
+            target=sid,
+            dry_run=False,
+            source_ip=source_ip,
+            detail={
+                "copy": True,
+                "source_member": source,
+                "member_name": member,
+                "reason": reason,
+                **detail,
+            },
+        )
+        await session.commit()
+
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
+        for sid in safe_ids:
+            try:
+                members = await client.safe_members(sid)
+            except CyberArkError as e:
+                for t in targets:
+                    failed.append({"safe_id": sid, "target": t["member_name"], "error": str(e)})
+                continue
+            source_member = find_member(members, source)
+            if source_member is None:
+                for t in targets:
+                    failed.append(
+                        {
+                            "safe_id": sid,
+                            "target": t["member_name"],
+                            "error": "el origen ya no es miembro directo de la safe",
+                        }
+                    )
+                continue
+            for t in targets:
+                row = build_member_copy_row(
+                    members, source_member, t, copy_expiration=body.copy_expiration, now=now
+                )
+                if row["status"] != COPY_STATUS_OK:
+                    skipped.append(
+                        {"safe_id": sid, "target": t["member_name"], "reason": row["message"]}
+                    )
+                    continue
+                try:
+                    await client.add_safe_member(sid, safe_member_body(row["changes"]))
+                except CyberArkError as e:
+                    failed.append(
+                        {
+                            "safe_id": sid,
+                            "target": t["member_name"],
+                            "error": explain_member_add_error(str(e)),
+                        }
+                    )
+                    await _audit_pair(
+                        sid, t["member_name"], "error", {"error": str(e), "phase": "apply"}
+                    )
+                    continue
+                added.append({"safe_id": sid, "target": t["member_name"]})
+                await _audit_pair(sid, t["member_name"], "ok", {"diff": row["diff"]})
+
+    await audit.record(
+        session,
+        operator=op.username,
+        role=op.role.value,
+        action="safe.member.copy",
+        result="ok",
+        tenant_id=tenant_id,
+        source_ip=source_ip,
+        detail={
+            "source_member": source,
+            "targets": [t["member_name"] for t in targets],
+            "reason": reason,
+            "total": len(safe_ids) * len(targets),
+            "added": len(added),
+            "skipped": len(skipped),
+            "failed": len(failed),
+            "failed_rows": failed,
+        },
+    )
+    await session.commit()
+    return {
+        "total": len(safe_ids) * len(targets),
+        "added": added,
+        "skipped": skipped,
+        "failed": failed,
+    }
+
+
+async def _snapshot_member(_client: CyberArkClient, current: dict[str, Any]) -> dict[str, Any]:
+    """Payload del snapshot de `safe.member.remove`/`update`: el miembro tal
+    como estaba justo antes (lo trae el `fetch`)."""
+    return {"member": current["member"]}
+
+
+async def _snapshot_safe(client: CyberArkClient, current: dict[str, Any]) -> dict[str, Any]:
+    """Payload del snapshot de `safe.delete`: configuración de la safe + sus
+    miembros actuales."""
+    safe = current["safe"]
+    members = await client.safe_members(str(safe.get("safeUrlId") or safe.get("safeName")))
+    return safe_snapshot_payload(safe, members)
+
+
+async def _fetch_member(client: CyberArkClient, safe_id: str, member_name: str) -> dict[str, Any]:
+    """Fase 3: trae los miembros y resuelve el puntual — `NotFound` aquí
     (dentro del try/except de `run_write` que rodea al `fetch`) mapea a 404
     si alguien lo sacó desde el PVWA mientras tanto."""
     members = await client.safe_members(safe_id)
@@ -566,16 +1141,16 @@ async def safe_member_update(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: editar permisos/vencimiento de un miembro existente. RBAC
     `approver+`, confirmación reforzada (`confirm` = el `memberName`). Ver
     `docs/specs/safe-member-edit.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await _fetch_member(client, safe_id, member_name)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.update_safe_member(
             safe_id, member_name, safe_member_update_body(member_name, changes)
         )
@@ -594,6 +1169,7 @@ async def safe_member_update(
         fetch=fetch,
         build_plan=build_safe_member_update_plan,
         apply=apply,
+        snapshot=_snapshot_member,
     )
 
 
@@ -606,14 +1182,14 @@ async def safe_member_remove(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: sacar a un miembro de la safe. RBAC `approver+`, confirmación
     reforzada. Ver `docs/specs/safe-member-edit.md`."""
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await _fetch_member(client, safe_id, member_name)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.remove_safe_member(safe_id, member_name)
         return {}
 
@@ -631,6 +1207,7 @@ async def safe_member_remove(
         fetch=fetch,
         build_plan=build_safe_member_remove_plan,
         apply=apply,
+        snapshot=_snapshot_member,
     )
 
 
@@ -642,14 +1219,14 @@ async def account_link(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     changes = body.changes.model_dump()
     link_body = account_link_body(changes)
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_account(account_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.link_account(account_id, link_body)
 
     return await run_write(
@@ -675,12 +1252,12 @@ async def account_create(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Alta de cuenta — wizard estilo PVWA (tipo de sistema -> plataforma ->
     safe -> campos). Ver `docs/specs/plantillas-alta-cuenta-safe.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         if (
             changes["automatic_management_enabled"] is False
             and not (changes.get("manual_management_reason") or "").strip()
@@ -697,7 +1274,7 @@ async def account_create(
         details = await client.get_platform_details(changes["platform_id"])
         return {"safe": safe, "platform_details": details}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.create_account(build_account_create_body(changes))
 
     return await run_write(
@@ -718,7 +1295,7 @@ async def account_create(
 
 async def _bulk_safe_platform_lookup(
     client: CyberArkClient, rows: list[dict[str, Any]]
-) -> tuple[dict[str, dict], dict[str, str], dict[str, dict], dict[str, str]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, str], dict[str, dict[str, Any]], dict[str, str]]:
     """Resuelve, en paralelo y deduplicado, todas las safes/plataformas que
     aparecen en las filas del CSV (un CSV real repite mucho la misma
     safe/plataforma) — comparten cliente y semáforo de concurrencia con el
@@ -727,13 +1304,13 @@ async def _bulk_safe_platform_lookup(
     unique_safes = {r["safe_name"] for r in rows}
     unique_platforms = {r["platform_id"] for r in rows}
 
-    async def _safe(name: str) -> tuple[str, dict | None, str | None]:
+    async def _safe(name: str) -> tuple[str, dict[str, Any] | None, str | None]:
         try:
             return name, await client.get_safe(name), None
         except (NotFound, Forbidden, CyberArkError) as e:
             return name, None, str(e)
 
-    async def _platform(pid: str) -> tuple[str, dict | None, str | None]:
+    async def _platform(pid: str) -> tuple[str, dict[str, Any] | None, str | None]:
         try:
             return pid, await client.get_platform_details(pid), None
         except (NotFound, Forbidden, CyberArkError) as e:
@@ -752,7 +1329,9 @@ async def _read_bulk_csv(file: UploadFile) -> str:
     return (await file.read()).decode("utf-8-sig", errors="replace")
 
 
-def _bulk_row_error(changes: dict[str, Any], safe_err: dict, platform_err: dict) -> str | None:
+def _bulk_row_error(
+    changes: dict[str, Any], safe_err: dict[str, Any], platform_err: dict[str, Any]
+) -> str | None:
     if changes["safe_name"] in safe_err:
         return f"safe: {safe_err[changes['safe_name']]}"
     if changes["platform_id"] in platform_err:
@@ -771,7 +1350,7 @@ async def account_bulk_create_preview(
     file: UploadFile = File(...),
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Previsualiza un onboarding masivo por CSV: parsea + valida cada fila
     contra CyberArk (safe/plataforma existen) sin crear nada. Ver
     `docs/specs/done/account-bulk-onboard.md`."""
@@ -844,7 +1423,7 @@ async def account_bulk_create(
     reason: str = Form(...),
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Ejecuta un onboarding masivo por CSV — crea las filas válidas una
     por una, sin abortar si alguna falla (mismo criterio que
     `account.reveal.bulk`: no hay corrida parcial que revertir, cada fila
@@ -868,7 +1447,7 @@ async def account_bulk_create(
     failed: list[dict[str, Any]] = [{"row": e["_row"], "error": e["error"]} for e in rows_error]
     created: list[dict[str, Any]] = []
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         _safe_ok, safe_err, _platform_ok, platform_err = await _bulk_safe_platform_lookup(
             client, rows_ok
         )
@@ -919,15 +1498,15 @@ async def safe_create(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Alta de safe, con defaults de CPM/retención sugeridos por el frontend
     (`GET /safes/defaults`). Ver `docs/specs/plantillas-alta-cuenta-safe.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(_client: CyberArkClient) -> dict:
+    async def fetch(_client: CyberArkClient) -> dict[str, Any]:
         return {}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.create_safe(build_safe_create_body(changes))
 
     result = await run_write(
@@ -960,18 +1539,18 @@ async def safe_update(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: editar descripción/CPM/retención/OLAC de una safe existente.
     RBAC `approver+`, confirmación reforzada (`confirm` = el `safeName`).
     Ver `docs/specs/safe-update.md`."""
     changes = body.changes.model_dump(exclude_unset=True)
-    fetched: dict[str, dict] = {}
+    fetched: dict[str, dict[str, Any]] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         fetched["safe"] = await client.get_safe(safe_id)
         return fetched["safe"]
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.update_safe(safe_id, safe_update_body(fetched["safe"], changes))
 
     result = await run_write(
@@ -1004,7 +1583,7 @@ async def account_reveal(
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Revela la contraseña VIGENTE de una cuenta activa (no borrada).
     Gateado por la feature `account.reveal` (opt-in por tenant, apagada por
     defecto) + RBAC `tenant_admin+` — el nivel más alto de todo PAM Web Console, porque
@@ -1023,7 +1602,7 @@ async def account_reveal(
             detail=f"'reason' es obligatoria (mínimo {MIN_REASON_LEN} caracteres)",
         )
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         try:
             password = await client.retrieve_password(account_id, reason)
         except (NotFound, Forbidden) as e:
@@ -1064,13 +1643,13 @@ async def account_reveal_version(
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Revela el valor de UNA versión HISTÓRICA de la contraseña (pestaña
     "Versiones" del detalle de cuenta, calcada de la del PVWA). Mismo
     endpoint real que `account.reveal` (`client.retrieve_password`, con
     `version` opcional), gateado por una feature separada
     (`account.reveal.history`, no `account.reveal`) porque el radio de
-    exposición es distinto: acá potencialmente varias contraseñas
+    exposición es distinto: aquí potencialmente varias contraseñas
     históricas de la misma cuenta, no sólo la vigente — mismo criterio
     que separar `account.reveal.bulk` de `account.reveal`. Ver
     docs/specs/done/account-password-versions.md."""
@@ -1085,7 +1664,7 @@ async def account_reveal_version(
             detail=f"'reason' es obligatoria (mínimo {MIN_REASON_LEN} caracteres)",
         )
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         try:
             password = await client.retrieve_password(account_id, reason, version=body.version)
         except (NotFound, Forbidden) as e:
@@ -1126,7 +1705,7 @@ async def account_change_in_vault(
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """ "Change credentials in the Vault" del PVWA: el operador especifica un
     valor que actualiza SOLO lo que la Vault tiene guardado — nunca llama al
     target. Usar cuando la contraseña real ya se cambió por fuera de
@@ -1135,10 +1714,10 @@ async def account_change_in_vault(
     diff/audit. Ver `docs/specs/account-password-manual.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_account(account_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.update_password_in_vault(account_id, changes["new_password"])
         return {"updated": True}
 
@@ -1166,17 +1745,17 @@ async def account_set_next_password(
     request: Request,
     op: Operator = Depends(_tenant_admin),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """ "Set next password" del PVWA: el operador especifica el valor que el
     CPM va a usar en su PRÓXIMO cambio automático (`ChangeImmediately:
     false`) — no toca nada ahora. Mismo RBAC `tenant_admin+` que
     `change-in-vault`. Ver `docs/specs/account-password-manual.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_account(account_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.set_next_password(account_id, changes["new_password"])
         return {"updated": True}
 
@@ -1202,7 +1781,7 @@ async def _delete_account_with_backup(
     *,
     tenant_id: str,
     op: Operator,
-    account: dict,
+    account: dict[str, Any],
     reason: str,
 ) -> dict[str, Any]:
     """Recupera la contraseña vigente, guarda el `AccountBackup` cifrado y
@@ -1234,20 +1813,20 @@ async def account_delete(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: borrar una cuenta. Antes de borrarla en CyberArk se recupera
     la contraseña vigente y se guarda un `AccountBackup` cifrado — si el
     borrado falla después, el backup igual queda (nunca se borra sin
     backup). RBAC `approver+`, confirmación reforzada (`confirm` = el
     `name` real de la cuenta). Ver `docs/specs/account-safe-delete.md`."""
-    fetched: dict[str, dict] = {}
+    fetched: dict[str, dict[str, Any]] = {}
     reason = (body.reason or "").strip()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         fetched["account"] = await client.get_account(account_id)
         return fetched["account"]
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await _delete_account_with_backup(
             client,
             session,
@@ -1282,14 +1861,14 @@ async def safe_delete(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: borrar una safe VACÍA. Si tiene cuentas, 422 antes de tocar
     CyberArk (hay que borrarlas primero, cada una queda respaldada
     individualmente por `account.delete`). RBAC `approver+`, confirmación
     reforzada (`confirm` = el `safeName`). Ver
     `docs/specs/account-safe-delete.md`."""
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         safe = await client.get_safe(safe_id)
         _rows, total = await client.accounts_page(
             safe_name=str(safe.get("safeName") or safe_id), limit=1, offset=0
@@ -1301,7 +1880,7 @@ async def safe_delete(
             )
         return {"safe": safe}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.delete_safe(safe_id)
         return {}
 
@@ -1319,6 +1898,7 @@ async def safe_delete(
         fetch=fetch,
         build_plan=build_safe_delete_plan,
         apply=apply,
+        snapshot=_snapshot_safe,
     )
     if not result.get("dry_run"):
         await cache.delete(f"pam:safes:{tenant_id}")
@@ -1333,11 +1913,11 @@ async def user_activate(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client: CyberArkClient) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_user(user_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.activate_user(user_id)
 
     return await run_write(
@@ -1365,7 +1945,7 @@ async def _identity_user_set_lock(
     session: AsyncSession,
     *,
     target_lock: bool,
-) -> dict:
+) -> dict[str, Any]:
     """Bloquear/desbloquear un usuario de **Identity/SSO**
     (`UserMgmt/SetCloudLock`) — distinto de `user.activate` (Vault). Una
     sola feature cubre ambas direcciones, mismo criterio que
@@ -1373,7 +1953,7 @@ async def _identity_user_set_lock(
     reforzada (reversible, mismo criterio que
     `user.activate`/`session.terminate`). Ver `docs/specs/identity-users.md`."""
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         info, locked = await asyncio.gather(
             client.identity_get_user_info(user_id),
             client.identity_is_user_locked(user_id),
@@ -1381,7 +1961,7 @@ async def _identity_user_set_lock(
         username = info.get("Username") or info.get("UserName") or info.get("SystemName") or user_id
         return {"locked": locked, "username": username}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.identity_set_cloud_lock(user_id, target_lock)
         return {"locked": target_lock}
 
@@ -1409,7 +1989,7 @@ async def identity_user_lock(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _identity_user_set_lock(
         tenant_id, user_id, body, request, op, session, target_lock=True
     )
@@ -1423,7 +2003,7 @@ async def identity_user_unlock(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _identity_user_set_lock(
         tenant_id, user_id, body, request, op, session, target_lock=False
     )
@@ -1447,7 +2027,7 @@ async def identity_role_create(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Alta de un rol ESTÁTICO de Identity, vacío (`Roles/StoreRole`:
     nombre + descripción, como el diálogo "Add Role" de Identity
     Administration). RBAC `operator+`: aditivo y reversible, no concede
@@ -1459,12 +2039,12 @@ async def identity_role_create(
         raise HTTPException(status_code=422, detail="el nombre del rol no puede estar vacío")
     changes = {"name": name, "description": (body.changes.description or "").strip() or None}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         roles = await client.redrock_query("SELECT Name FROM Role")
         exists = any(str(r.get("Name") or "").strip().lower() == name.lower() for r in roles)
         return {"exists": exists}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.create_identity_role(name, changes["description"])
 
     return await run_write(
@@ -1484,7 +2064,7 @@ async def identity_role_create(
 
 
 class IdentityRoleMemberAddIn(BaseModel):
-    changes: dict = Field(default_factory=dict)  # {"members": [{id, name, type}]}
+    changes: dict[str, Any] = Field(default_factory=dict)  # {"members": [{id, name, type}]}
     dry_run: bool = True
     reason: str | None = None
 
@@ -1497,16 +2077,16 @@ async def identity_role_member_add(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Agrega usuarios/roles de Identity como miembros de un rol
     (`Roles/UpdateRole`, sólo `Add`: nunca quita a nadie). RBAC `operator+`,
     mismo criterio que `safe.member.add` (aditivo y reversible); el plan avisa
     si el rol parece de administración. Ver
     `docs/specs/identity-role-members.md`."""
 
-    fetched: dict = {}
+    fetched: dict[str, Any] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         roles, members = await asyncio.gather(
             client.redrock_query(
                 "SELECT ID, Name FROM Role "  # noqa: S608
@@ -1520,7 +2100,7 @@ async def identity_role_member_add(
         fetched.update(role_name=roles[0].get("Name") or role_id, members=members)
         return fetched
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         new, _ = select_new_members(fetched, body.changes)
         users = [m["id"] for m in new if m["type"] == "User"]
         roles = [m["id"] for m in new if m["type"] == "Role"]
@@ -1570,17 +2150,17 @@ async def user_create(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Alta de usuario del Vault. Riesgo bajo — aditivo, se revierte
     borrando el usuario — RBAC `operator+`, sin confirmación reforzada.
     El `initial_password` nunca viaja en el diff/audit. Ver
     `docs/specs/vault-users-groups-crud.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(_client: CyberArkClient) -> dict:
+    async def fetch(_client: CyberArkClient) -> dict[str, Any]:
         return {}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.create_user(build_user_create_body(changes))
 
     return await run_write(
@@ -1619,18 +2199,18 @@ async def user_update(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Editar nombre/apellido/"cambiar contraseña en el próximo login" de un
     usuario existente. RBAC `operator+`, sin confirmación reforzada. Ver
     `docs/specs/vault-users-groups-crud.md`."""
     changes = body.changes.model_dump(exclude_unset=True)
-    fetched: dict[str, dict] = {}
+    fetched: dict[str, dict[str, Any]] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         fetched["user"] = await client.get_user(user_id)
         return fetched["user"]
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.update_user(user_id, build_user_update_body(fetched["user"], changes))
 
     return await run_write(
@@ -1657,16 +2237,16 @@ async def user_delete(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: borrar un usuario del Vault. RBAC `approver+` + confirmación
     reforzada (`confirm` = el `username` real). Sin backup (ver
     `docs/domain/users.py::build_user_delete_plan`). Ver
     `docs/specs/vault-users-groups-crud.md`."""
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_user(user_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.delete_user(user_id)
         return {}
 
@@ -1695,7 +2275,7 @@ async def account_change(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _cpm(
         action="change",
         feature="account.change",
@@ -1716,7 +2296,7 @@ async def account_verify(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _cpm(
         action="verify",
         feature="account.verify",
@@ -1737,7 +2317,7 @@ async def account_reconcile(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _cpm(
         action="reconcile",
         feature="account.change",  # Reconcile va con la misma feature que Change
@@ -1758,11 +2338,11 @@ async def _apply_platform_psm_update(
     op: Operator,
     platform_id: str,
     numeric_id: str,
-    original: dict,
+    original: dict[str, Any],
     new_psm_server_id: str,
     new_psm_server_name: str | None,
     source_ip: str | None,
-) -> dict:
+) -> dict[str, Any]:
     """Corazón de `platform.psm.update`: GET del objeto de gestión de
     sesiones ya resuelto por el caller -> muta sólo PSMServerId/
     PSMServerName -> PUT -> releer y verificar que nada más haya cambiado
@@ -1823,7 +2403,7 @@ async def platform_psm_update(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Reasigna el PSM de una plataforma — `Platform_PSM_Migration.ps1`
     llevado a PAM Web Console, mismo patrón de seguridad: GET del objeto de gestión de
     sesiones COMPLETO -> mutar sólo PSMServerId/PSMServerName -> PUT ->
@@ -1836,7 +2416,7 @@ async def platform_psm_update(
     más abajo (`docs/specs/done/platform-psm-bulk-migration.md`)."""
     fetched: dict[str, Any] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         targets = await client.list_target_platforms()
         match = find_target_platform(targets, platform_id)
         if match is None:
@@ -1845,7 +2425,7 @@ async def platform_psm_update(
         fetched["psm"] = await client.get_platform_psm(fetched["numeric_id"])
         return fetched["psm"]
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await _apply_platform_psm_update(
             client,
             session,
@@ -1887,7 +2467,7 @@ async def platform_bulk_psm_update_preview(
     body: PlatformBulkPsmPreviewIn,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Previsualiza reasignar el PSM de VARIAS plataformas al MISMO PSM
     destino de una — pensado para una migración real (ej. parche
     programado en uno de los dos servidores PSM de un tenant: mover todo
@@ -1900,7 +2480,7 @@ async def platform_bulk_psm_update_preview(
         raise HTTPException(status_code=404, detail=f"tenant '{tenant_id}' no existe")
 
     platform_ids = list(dict.fromkeys(body.platform_ids))  # dedup, preserva orden
-    cap = get_settings().write_object_cap
+    cap = get_settings().platform_psm_bulk_cap
     if len(platform_ids) > cap:
         raise HTTPException(
             status_code=409,
@@ -1934,7 +2514,7 @@ async def platform_bulk_psm_update_preview(
                 }
             )
 
-        # sólo lecturas acá (get_platform_psm) -- a diferencia de
+        # sólo lecturas aquí (get_platform_psm) -- a diferencia de
         # platform_bulk_psm_update, no hay escritura en `session` dentro de
         # cada tarea, así que correrlas en paralelo es seguro.
         await asyncio.gather(*[_preview(pid) for pid in platform_ids])
@@ -1966,7 +2546,7 @@ async def platform_bulk_psm_update(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Ejecuta la reasignación de PSM de VARIAS plataformas al MISMO PSM
     destino. Cada plataforma es independiente
     (`_apply_platform_psm_update`: GET completo -> mutar -> PUT -> verificar
@@ -2010,7 +2590,7 @@ async def platform_bulk_psm_update(
         )
 
     platform_ids = list(dict.fromkeys(body.platform_ids))
-    cap = get_settings().write_object_cap
+    cap = get_settings().platform_psm_bulk_cap
     if len(platform_ids) > cap:
         raise HTTPException(
             status_code=409,
@@ -2021,7 +2601,7 @@ async def platform_bulk_psm_update(
     failed: list[dict[str, Any]] = []
     source_ip = request.client.host if request.client else None
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         targets = await client.list_target_platforms()
         for pid in platform_ids:
             match = find_target_platform(targets, pid)
@@ -2080,7 +2660,7 @@ async def platform_bulk_psm_update(
     return {"total": len(platform_ids), "updated": updated, "failed": failed}
 
 
-async def _fetch_target_platform(client: CyberArkClient, platform_id: str) -> dict:
+async def _fetch_target_platform(client: CyberArkClient, platform_id: str) -> dict[str, Any]:
     targets = await client.list_target_platforms()
     match = find_target_platform(targets, platform_id)
     if match is None:
@@ -2099,19 +2679,19 @@ async def _platform_activation(
     target_active: bool,
     feature: str,
     client_method: str,
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: activar/desactivar una plataforma. `docs/specs/
     platform-lifecycle.md`. Afecta a TODAS las cuentas de la plataforma
     (el CPM deja/retoma de gestionarlas) — RBAC `approver+` + confirmación
     reforzada, aunque sea reversible."""
     numeric_id: dict[str, Any] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         match = await _fetch_target_platform(client, platform_id)
         numeric_id["value"] = match["ID"]
         return match
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await getattr(client, client_method)(numeric_id["value"])
         return {}
 
@@ -2143,7 +2723,7 @@ async def platform_activate(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _platform_activation(
         tenant_id,
         platform_id,
@@ -2165,7 +2745,7 @@ async def platform_deactivate(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     return await _platform_activation(
         tenant_id,
         platform_id,
@@ -2191,7 +2771,7 @@ async def platform_import(
     reason: str | None = Form(None),
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Crea una plataforma NUEVA a partir de un paquete `.zip` (formato
     "Export Platform"). Riesgo bajo — sólo crea un objeto nuevo, no toca
     ninguna plataforma existente — RBAC `operator+`, sin confirmación
@@ -2212,10 +2792,10 @@ async def platform_import(
         )
     changes = {"filename": filename, "size_bytes": len(content)}
 
-    async def fetch(_client: CyberArkClient) -> dict:
+    async def fetch(_client: CyberArkClient) -> dict[str, Any]:
         return {}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.import_platform(content)
 
     result = await run_write(
@@ -2256,7 +2836,7 @@ async def platform_duplicate(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3 (riesgo bajo): crea una copia de la plataforma. No toca la
     original ni ninguna cuenta -> RBAC `operator+`, sin confirmación
     reforzada, mismo criterio que `account.create`/`safe.create`. Ver
@@ -2264,7 +2844,7 @@ async def platform_duplicate(
     changes = body.changes.model_dump()
     numeric_id: dict[str, Any] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         match = await _fetch_target_platform(client, platform_id)
         if changes["name"] == match.get("PlatformID"):
             raise HTTPException(
@@ -2273,7 +2853,7 @@ async def platform_duplicate(
         numeric_id["value"] = match["ID"]
         return match
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.duplicate_target_platform(
             numeric_id["value"],
             {"name": changes["name"], "description": changes.get("description") or ""},
@@ -2306,7 +2886,7 @@ async def platform_delete(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3 (riesgo alto): borra la plataforma. Bloqueado si alguna
     cuenta la usa (escanea el inventario completo del tenant — la API Gen2
     no filtra cuentas por `platformId` server-side). Guarda un backup del
@@ -2314,7 +2894,7 @@ async def platform_delete(
     confirmación reforzada. Ver `docs/specs/platform-lifecycle.md`."""
     numeric_id: dict[str, Any] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         match = await _fetch_target_platform(client, platform_id)
         numeric_id["value"] = match["ID"]
         accounts = await client.list_accounts()
@@ -2329,7 +2909,7 @@ async def platform_delete(
             )
         return {"platform": match}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         package = await client.export_platform(platform_id)
         await save_platform_backup(
             session,
@@ -2381,16 +2961,16 @@ async def group_create(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Alta de grupo del Vault. Riesgo bajo — aditivo, RBAC `operator+`,
     sin confirmación reforzada. Ver
     `docs/specs/vault-users-groups-crud.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(_client: CyberArkClient) -> dict:
+    async def fetch(_client: CyberArkClient) -> dict[str, Any]:
         return {}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.create_group(build_group_create_body(changes))
 
     return await run_write(
@@ -2427,16 +3007,16 @@ async def group_update(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Renombrar un grupo — es el único campo que "Update Group" acepta.
     RBAC `operator+`, sin confirmación reforzada. Ver
     `docs/specs/vault-users-groups-crud.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_group(group_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.update_group(group_id, build_group_update_body(group_id, changes))
 
     return await run_write(
@@ -2463,12 +3043,12 @@ async def group_delete(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: borrar un grupo VACÍO. Si tiene miembros, 422 antes de tocar
     CyberArk. RBAC `approver+` + confirmación reforzada (`confirm` = el
     `groupName`). Ver `docs/specs/vault-users-groups-crud.md`."""
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         group = await client.get_group(group_id)
         members = group.get("members") or []
         if members:
@@ -2478,7 +3058,7 @@ async def group_delete(
             )
         return {"group": group}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.delete_group(group_id)
         return {}
 
@@ -2519,16 +3099,16 @@ async def group_member_add(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Agregar un miembro a un grupo. Riesgo bajo — RBAC `operator+`, sin
     confirmación reforzada, mismo criterio que `safe.member.add`. Ver
     `docs/specs/vault-users-groups-crud.md`."""
     changes = body.changes.model_dump()
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         return await client.get_group(group_id)
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await client.add_group_member(group_id, group_member_body(changes))
 
     return await run_write(
@@ -2556,20 +3136,20 @@ async def group_member_remove(
     request: Request,
     op: Operator = Depends(_approver),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: quitar un miembro de un grupo. RBAC `approver+` +
     confirmación reforzada (`confirm` = el nombre del miembro), mismo
     criterio que `safe.member.remove`. Ver
     `docs/specs/vault-users-groups-crud.md`."""
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         members = await client.user_group_members(group_id)
         member = find_group_member(members, member_name)
         if member is None:
             raise NotFound(f"'{member_name}' no es miembro del grupo '{group_id}'")
         return {"member": member}
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         await client.remove_group_member(group_id, member_name)
         return {}
 
@@ -2598,7 +3178,7 @@ async def session_terminate(
     request: Request,
     op: Operator = Depends(_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Terminar una sesión PSM activa. Riesgo bajo — no borra nada
     persistente (el usuario se puede reconectar), RBAC `operator+`, sin
     confirmación reforzada, mismo criterio que `account.verify`/
@@ -2615,14 +3195,14 @@ async def session_terminate(
     yendo el `SessionID` corto) — se resuelve en cambio contra
     `client.live_sessions()` (el listado, que sí lo trae confirmado),
     buscando la fila con el mismo `SessionID`."""
-    fetched: dict = {}
+    fetched: dict[str, Any] = {}
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         data = await client.get_live_session(session_id)
         fetched["session"] = data
         return data
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         guid = str(fetched["session"].get("SessionGuid") or "")
         if not guid:
             for row in await client.live_sessions():
@@ -2654,7 +3234,7 @@ async def _move_account(
     *,
     tenant_id: str,
     op: Operator,
-    account: dict,
+    account: dict[str, Any],
     dest_safe: str,
     reason: str,
     source_ip: str | None,
@@ -2759,7 +3339,7 @@ async def account_move(
     request: Request,
     op: Operator = Depends(require_tenant_access(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Fase 3: mueve una cuenta a otra Safe. CyberArk no expone un "Move"
     real vía API con Bearer token (confirmado tanto para el PVWA on-prem
     clásico como para Privilege Cloud: llaman al mismo servicio legacy
@@ -2784,18 +3364,18 @@ async def account_move(
     error explícito para resolver a mano — mismo patrón que
     `platform.psm.update`. RBAC `platform_admin` + confirmación reforzada
     (`confirm` = el `name` real de la cuenta, ver `build_account_move_plan`)."""
-    fetched: dict[str, dict] = {}
+    fetched: dict[str, dict[str, Any]] = {}
     reason = (body.reason or "").strip()
     dest_safe = body.changes.safe_name
 
-    async def fetch(client: CyberArkClient) -> dict:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         fetched["account"] = await client.get_account(account_id)
         if fetched["account"].get("safeName") == dest_safe:
             raise HTTPException(status_code=422, detail="la cuenta ya está en esa Safe")
         await client.get_safe(dest_safe)  # 404 si el safe destino no existe
         return fetched["account"]
 
-    async def apply(client: CyberArkClient, _plan: Plan) -> dict:
+    async def apply(client: CyberArkClient, _plan: Plan) -> dict[str, Any]:
         return await _move_account(
             client,
             session,
@@ -2830,7 +3410,7 @@ async def account_bulk_move_preview(
     body: AccountBulkMovePreviewIn,
     op: Operator = Depends(require_tenant_access(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Previsualiza mover VARIAS cuentas a la MISMA Safe destino de una —
     equivalente al tilde-múltiple + "Move" de la vista clásica del PVWA.
     Un diff por cuenta (mismo `build_account_move_plan` que el move
@@ -2875,7 +3455,7 @@ async def account_bulk_move_preview(
                 }
             )
 
-        # sólo lecturas acá (get_account/get_safe) -- a diferencia de
+        # sólo lecturas aquí (get_account/get_safe) -- a diferencia de
         # account_bulk_move, no hay escritura en `session` dentro de cada
         # tarea, así que correrlas en paralelo es seguro.
         await asyncio.gather(*[_preview(aid) for aid in account_ids])
@@ -2907,7 +3487,7 @@ async def account_bulk_move(
     request: Request,
     op: Operator = Depends(require_tenant_access(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Ejecuta el move de VARIAS cuentas a la MISMA Safe destino. Cada
     cuenta es independiente (`_move_account`: retrieve + backup + create +
     delete + rollback) — no aborta el lote si una falla, mismo criterio
@@ -2960,7 +3540,7 @@ async def account_bulk_move(
     failed: list[dict[str, Any]] = []
     source_ip = request.client.host if request.client else None
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         try:
             await client.get_safe(body.safe_name)  # 404 si el safe destino no existe
         except NotFound as e:
@@ -3017,7 +3597,7 @@ async def account_bulk_delete_preview(
     body: AccountBulkDeletePreviewIn,
     op: Operator = Depends(require_tenant_access(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Previsualiza borrar VARIAS cuentas de una: un diff por cuenta (mismo
     `build_account_delete_plan` que el borrado individual), sin tocar
     CyberArk más que para leer. Ver `account_bulk_delete` para la
@@ -3054,7 +3634,7 @@ async def account_bulk_delete_preview(
                 }
             )
 
-        # sólo lecturas acá -- a diferencia de account_bulk_delete, no hay
+        # sólo lecturas aquí -- a diferencia de account_bulk_delete, no hay
         # escritura en `session` dentro de cada tarea, es seguro en paralelo.
         await asyncio.gather(*[_preview(aid) for aid in account_ids])
 
@@ -3085,7 +3665,7 @@ async def account_bulk_delete(
     request: Request,
     op: Operator = Depends(require_tenant_access(OperatorRole.platform_admin)),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Borra VARIAS cuentas de una. Cada cuenta es independiente
     (`_delete_account_with_backup`: retrieve + backup + delete) — una que
     falla no aborta el lote, y **si el backup de una cuenta falla esa cuenta
@@ -3137,7 +3717,7 @@ async def account_bulk_delete(
     deleted: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
 
-    async with tenant_client(tenant_id, session) as (_, client):
+    async with tenant_client(tenant_id, session, access="write") as (_, client):
         for aid in account_ids:
             try:
                 account = await client.get_account(aid)

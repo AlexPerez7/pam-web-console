@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,7 +70,7 @@ async def save_account_backup(
     session: AsyncSession,
     *,
     tenant_id: str,
-    account: dict,
+    account: dict[str, Any],
     secret: str,
     deleted_by: str,
     reason: str,

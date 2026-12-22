@@ -202,7 +202,7 @@ async def env(session, monkeypatch):
     fake = FakeClient(_zip({"Policy-X.xml": XML, "Policy-X.ini": INI.encode()}))
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(inventory_mod, "tenant_client", fake_tc)

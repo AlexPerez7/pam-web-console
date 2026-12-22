@@ -118,6 +118,36 @@ def test_merge_kind_group():
     assert out[0]["searchIn"] == "AD-Corp"
 
 
+def test_merge_incluye_roles_de_identity():
+    roles = [
+        {"ID": "r1", "Name": "PAM Auditors", "Description": "Auditoría"},
+        {"ID": "r2", "Name": "PAM Admins"},
+    ]
+    out = merge_member_candidates(
+        [], [], [], existing_members={"pam admins"}, kind="any", identity_roles=roles
+    )
+    by_name = {c["name"]: c for c in out}
+    assert by_name["PAM Auditors"]["kind"] == "role"
+    assert by_name["PAM Auditors"]["displayName"] == "Auditoría"
+    assert by_name["PAM Auditors"]["searchIn"] == "Vault"
+    assert by_name["PAM Admins"]["alreadyMember"] is True
+
+
+def test_merge_kind_user_o_group_no_trae_roles():
+    roles = [{"Name": "R"}]
+    for kind in ("user", "group"):
+        assert (
+            merge_member_candidates(
+                [], [], [], existing_members=set(), kind=kind, identity_roles=roles
+            )
+            == []
+        )
+    only = merge_member_candidates(
+        [{"username": "u1"}], [], [], existing_members=set(), kind="role", identity_roles=roles
+    )
+    assert [c["name"] for c in only] == ["R"]
+
+
 def test_granted_keys_orden_canonico():
     perms = resolve_permissions("read_only", None)
     keys = granted_keys(perms)
@@ -143,7 +173,7 @@ async def env(session, monkeypatch):
     fake = FakeClient()
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, fake)
 
     monkeypatch.setattr(writeop, "tenant_client", fake_tc)
@@ -249,13 +279,15 @@ async def test_member_search_tolera_fuente_caida(session, monkeypatch):
             raise RuntimeError("UserGroups caído")  # una fuente falla
 
         async def redrock_query(self, sql):
+            if "FROM Role" in sql:
+                return [{"ID": "r1", "Name": "svc-backup-rol", "Description": "rol de backup"}]
             return [{"Username": "svc-backup-ad", "SourceDs": "AD-Corp"}]
 
         async def safe_members(self, safe_id):
             return [{"memberName": "svc-backup"}]
 
     @asynccontextmanager
-    async def fake_tc(tenant_id: str, sess):
+    async def fake_tc(tenant_id: str, sess, *, access: str = "read"):
         yield (None, SearchClient())
 
     monkeypatch.setattr(inv, "tenant_client", fake_tc)
@@ -292,5 +324,30 @@ async def test_member_search_tolera_fuente_caida(session, monkeypatch):
     results = r.json()["results"]
     names = {c["name"] for c in results}
     assert "svc-backup" in names and "svc-backup-ad" in names  # vault + identity
+    rol = next(c for c in results if c["name"] == "svc-backup-rol")
+    assert rol["kind"] == "role" and rol["searchIn"] == "Vault"  # rol de Identity
     backup = next(c for c in results if c["name"] == "svc-backup")
     assert backup["alreadyMember"] is True
+
+
+def test_body_approver_omite_nivel_2_pero_otros_perfiles_lo_conservan():
+    """Privilege Cloud rechaza `requestsAuthorizationLevel2` (400 PASWS168E)
+    cuando `requestsAuthorizationLevel1` va en True (Globex, 2026-11-26)."""
+    base = {"member_name": "u@x.com"}
+    approver = safe_member_body({**base, "preset": "approver"})["permissions"]
+    assert approver["requestsAuthorizationLevel1"] is True
+    assert "requestsAuthorizationLevel2" not in approver
+    # approver + conectarse (custom a partir de Approver) tampoco lo manda
+    custom = safe_member_body({**base, "preset": "approver", "permissions": {"useAccounts": True}})[
+        "permissions"
+    ]
+    assert custom["useAccounts"] is True
+    assert "requestsAuthorizationLevel2" not in custom
+    # sin nivel 1 el objeto sigue completo (lo ya probado en el tenant)
+    ro = safe_member_body({**base, "preset": "read_only"})["permissions"]
+    assert ro["requestsAuthorizationLevel2"] is False
+    # nivel 2 explícito en True se conserva
+    both = safe_member_body(
+        {**base, "preset": "approver", "permissions": {"requestsAuthorizationLevel2": True}}
+    )["permissions"]
+    assert both["requestsAuthorizationLevel2"] is True

@@ -11,6 +11,7 @@ import datetime as _dt
 import hmac
 import secrets
 import time
+from typing import Any
 
 import jwt
 import pyotp
@@ -104,7 +105,7 @@ def _encode(
     *,
     typ: str,
     ttl: _dt.timedelta,
-    extra: dict | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> str:
     s = get_settings()
     now = _dt.datetime.now(_dt.UTC)
@@ -142,7 +143,7 @@ def make_refresh_token(operator_id: int, token_version: int, jti: str, ttl: _dt.
     return _encode(operator_id, token_version, typ="refresh", ttl=ttl, extra={"jti": jti})
 
 
-def _decode(token: str) -> dict:
+def _decode(token: str) -> dict[str, Any]:
     return jwt.decode(
         token,
         get_settings().secret_key,

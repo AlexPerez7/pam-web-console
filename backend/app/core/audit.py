@@ -13,11 +13,12 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import desc, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.context import current_request_id
+from app.core.context import current_credential, current_request_id
 from app.models import AuditLog
 
 # Advisory lock arbitrario y fijo, dedicado a serializar record() en
@@ -29,11 +30,11 @@ from app.models import AuditLog
 _CHAIN_LOCK_KEY = 72617564  # "raud" en decimal, sin significado más allá de ser fijo
 
 
-def _canonical(payload: dict) -> str:
+def _canonical(payload: dict[str, Any]) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
 
 
-def _payload(row_like: dict, prev_hash: str | None) -> dict:
+def _payload(row_like: dict[str, Any], prev_hash: str | None) -> dict[str, Any]:
     return {
         "ts": row_like["ts"].isoformat(),
         "operator": row_like["operator"],
@@ -59,7 +60,7 @@ async def record(
     result: str,
     tenant_id: str | None = None,
     target: str | None = None,
-    detail: dict | None = None,
+    detail: dict[str, Any] | None = None,
     dry_run: bool = False,
     request_id: str | None = None,
     source_ip: str | None = None,
@@ -74,10 +75,15 @@ async def record(
     if request_id is None:
         request_id = current_request_id()
 
+    # tenants con credenciales separadas: deja constancia de cuál se usó
+    credential = current_credential()
+    if credential is not None and tenant_id is not None:
+        detail = {**(detail or {}), "credential": credential}
+
     if session.bind is not None and session.bind.dialect.name == "postgresql":
         # Se libera solo al terminar la transacción (COMMIT/ROLLBACK) del
         # caller — mientras tanto, cualquier otro record() concurrente
-        # espera acá antes de leer el último hash.
+        # espera aquí antes de leer el último hash.
         await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CHAIN_LOCK_KEY})
 
     prev_hash = (

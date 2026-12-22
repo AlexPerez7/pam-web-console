@@ -91,7 +91,7 @@ export function SafeCreateDialog({ tenant }: { tenant: string }) {
             <label className="text-xs text-muted-foreground">
               Safe Name *
               <Input
-                className="mt-1 h-8 text-sm"
+                className="mt-1 h-8 text-sm max-md:h-10"
                 value={safeName}
                 onChange={(e) => setSafeName(e.target.value)}
               />
@@ -99,7 +99,7 @@ export function SafeCreateDialog({ tenant }: { tenant: string }) {
             <label className="text-xs text-muted-foreground">
               Descripción
               <Input
-                className="mt-1 h-8 text-sm"
+                className="mt-1 h-8 text-sm max-md:h-10"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
@@ -115,7 +115,7 @@ export function SafeCreateDialog({ tenant }: { tenant: string }) {
                   value={retentionType}
                   onValueChange={(v) => setRetentionType(v as RetentionType)}
                 >
-                  <SelectTrigger className="mt-1 h-8 text-sm">
+                  <SelectTrigger className="mt-1 h-8 text-sm max-md:h-10">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -129,23 +129,28 @@ export function SafeCreateDialog({ tenant }: { tenant: string }) {
                 <Input
                   type="number"
                   min={1}
-                  className="mt-1 h-8 text-sm"
+                  className="mt-1 h-8 text-sm max-md:h-10"
                   value={retentionValue}
                   onChange={(e) => setRetentionValue(e.target.value)}
                 />
               </label>
             </div>
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground max-md:py-2">
               <input
                 type="checkbox"
-                className="size-3.5 accent-primary"
+                className="size-3.5 accent-primary max-md:size-5"
                 checked={olacEnabled}
                 onChange={() => setOlacEnabled((v) => !v)}
               />
               OLAC (permisos por objeto)
             </label>
 
-            <Button size="sm" className="self-start" disabled={!safeName.trim()} onClick={preview}>
+            <Button
+              size="sm"
+              className="self-stretch max-md:h-11 md:self-start"
+              disabled={!safeName.trim()}
+              onClick={preview}
+            >
               Previsualizar
             </Button>
           </div>

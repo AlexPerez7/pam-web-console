@@ -10,7 +10,7 @@ falla de cambio/verificación con su motivo real -- comparado el
 PVWA (`InventoryReports.InventoryReportUI`), que sí trae esos campos
 (y "Group name", que este reporte NO reproduce -- sin resolver de dónde
 sale, no parece venir de `Activities`). El nativo los arma con datos que
-el Vault trackea internamente; acá se reconstruyen con el mismo fan-out
+el Vault trackea internamente; aquí se reconstruyen con el mismo fan-out
 de `Activities` por cuenta que ya usan `target_inactivity.py`/
 `account_activity.py` (mismo costo, por eso es un reporte `heavy`
 aparte y no el `account-inventory` liviano de siempre).
@@ -19,11 +19,13 @@ aparte y no el `account-inventory` liviano de siempre).
 from __future__ import annotations
 
 import re
+from collections import Counter
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 from app.cyberark import CyberArkClient
 from app.reports._activities import all_account_activities
-from app.reports.base import Column, Report, ReportResult
+from app.reports.base import Column, Param, Report, ReportResult
 
 _COLUMNS = [
     Column("id", "Account ID"),
@@ -31,6 +33,7 @@ _COLUMNS = [
     Column("userName", "Usuario"),
     Column("address", "Address"),
     Column("platformId", "Plataforma"),
+    Column("windowsKind", "Cuenta Windows"),
     Column("safeName", "Safe"),
     Column("secretType", "Tipo"),
     Column("autoManaged", "Gestión automática", "bool"),
@@ -40,10 +43,133 @@ _COLUMNS = [
     Column("lastVerified", "Última verificación", "date"),
     Column("lastReconciled", "Última reconciliación", "date"),
     Column("createdTime", "Creada", "date"),
+    Column("createdMonth", "Mes de creación"),
 ]
 
 
-def compute_account_inventory(accounts: list[dict]) -> list[dict[str, Any]]:
+def _created_month(epoch: Any) -> str | None:
+    """`createdTime` (epoch en segundos) -> "AAAA-MM" en UTC, o None."""
+    if not epoch:
+        return None
+    try:
+        return datetime.fromtimestamp(int(epoch), tz=UTC).strftime("%Y-%m")
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def _parse_day(value: Any, key: str) -> date | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(f"'{key}' debe tener formato AAAA-MM-DD (ej. 2026-01-01).") from exc
+
+
+def filter_created_between(
+    rows: list[dict[str, Any]], created_from: date | None, created_to: date | None
+) -> list[dict[str, Any]]:
+    """Cuentas creadas entre las dos fechas (ambas inclusive, UTC), ordenadas
+    por fecha de creación. Sin ninguna fecha devuelve las filas tal cual.
+    Con algún límite, las cuentas sin `createdTime` quedan fuera."""
+    if created_from is None and created_to is None:
+        return rows
+    lo = (
+        int(datetime.combine(created_from, time.min, tzinfo=UTC).timestamp())
+        if created_from
+        else None
+    )
+    hi = int(datetime.combine(created_to, time.max, tzinfo=UTC).timestamp()) if created_to else None
+    kept = [
+        r
+        for r in rows
+        if r["createdTime"]
+        and (lo is None or r["createdTime"] >= lo)
+        and (hi is None or r["createdTime"] <= hi)
+    ]
+    return sorted(kept, key=lambda r: r["createdTime"])
+
+
+def _keyword_alternatives(raw: Any) -> list[list[str]]:
+    """`"win-loc, unix"` -> `[["win", "loc"], ["unix"]]`. La coma/`;` separa
+    alternativas (basta una); dentro de cada una, `-`, `_`, `*`, `.` y espacios
+    separan las palabras clave."""
+    alts = []
+    for chunk in re.split(r"[,;]", str(raw or "")):
+        tokens = [t for t in re.split(r"[-_*.\s]+", chunk.lower()) if t]
+        if tokens:
+            alts.append(tokens)
+    return alts
+
+
+def keyword_match(value: Any, alternatives: list[list[str]]) -> bool:
+    """Coincidencia por palabra clave, sin mayúsculas y en cualquier parte del
+    valor: todas las palabras de una alternativa deben aparecer, en ese orden
+    (`win-loc` encuentra `WinServerLocal` o `WIN-LOCAL`, pero no `LocalWin`).
+    Sin alternativas no filtra."""
+    if not alternatives:
+        return True
+    text = str(value or "").lower()
+    for tokens in alternatives:
+        pos = 0
+        for t in tokens:
+            i = text.find(t, pos)
+            if i < 0:
+                break
+            pos = i + len(t)
+        else:
+            return True
+    return False
+
+
+def filter_by_keywords(
+    rows: list[dict[str, Any]],
+    safe: Any = None,
+    platform: Any = None,
+    windows: Any = None,
+) -> list[dict[str, Any]]:
+    """Filtra por palabra clave en el safe y/o en la plataforma, y por tipo de
+    cuenta Windows (`Locales` / `De dominio`; deja fuera las que no son
+    Windows). Con varios filtros deben cumplirse todos."""
+    safes, plats = _keyword_alternatives(safe), _keyword_alternatives(platform)
+    kind = {WIN_LOCAL: "Local", WIN_DOMAIN: "Dominio"}.get(str(windows or ""))
+    if not safes and not plats and kind is None:
+        return rows
+    return [
+        r
+        for r in rows
+        if keyword_match(r["safeName"], safes)
+        and keyword_match(r["platformId"], plats)
+        and (kind is None or r["windowsKind"] == kind)
+    ]
+
+
+WIN_LOCAL = "Locales"
+WIN_DOMAIN = "De dominio"
+
+# Plataforma Windows: `win`/`wnd` al inicio de una palabra del Platform ID
+# (WinServerLocal, TIV-WIN-LOC, PRD-OPS-WND-...), pero no en medio
+# (PRD-OPS-SOLARWINDS).
+_WINDOWS_PLATFORM_RE = re.compile(r"(^|[-_.])(win|wnd)", re.IGNORECASE)
+
+
+def windows_kind(account: dict[str, Any]) -> str | None:
+    """`"local"` / `"domain"` para una cuenta de plataforma Windows; `None` si
+    la plataforma no es Windows. La cuenta de dominio es la que tiene
+    «Remote Machines» (`remoteMachinesAccess`): las locales no lo tienen
+    (comprobado en Globex, 2026-12-21: 0 de 396 locales, 36 de 40 de
+    dominio; las de dominio sin ese dato se ven como locales)."""
+    if not _WINDOWS_PLATFORM_RE.search(str(account.get("platformId") or "")):
+        return None
+    rma = account.get("remoteMachinesAccess") or {}
+    has_remote = bool(str(rma.get("remoteMachines") or "").strip()) or bool(
+        rma.get("accessRestrictedToRemoteMachines")
+    )
+    return "domain" if has_remote else "local"
+
+
+def compute_account_inventory(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for a in accounts:
         sm = a.get("secretManagement") or {}
@@ -54,6 +180,7 @@ def compute_account_inventory(accounts: list[dict]) -> list[dict[str, Any]]:
                 "userName": a.get("userName"),
                 "address": a.get("address"),
                 "platformId": a.get("platformId"),
+                "windowsKind": {"local": "Local", "domain": "Dominio"}.get(windows_kind(a) or ""),
                 "safeName": a.get("safeName"),
                 "secretType": a.get("secretType"),
                 "autoManaged": bool(sm.get("automaticManagementEnabled")),
@@ -63,21 +190,35 @@ def compute_account_inventory(accounts: list[dict]) -> list[dict[str, Any]]:
                 "lastVerified": sm.get("lastVerifiedTime") or sm.get("lastVerifiedDateTime"),
                 "lastReconciled": sm.get("lastReconciledTime"),
                 "createdTime": a.get("createdTime"),
+                "createdMonth": _created_month(a.get("createdTime")),
             }
         )
     return rows
 
 
-async def _run(client: CyberArkClient, _params: dict[str, Any]) -> ReportResult:
+async def _run(client: CyberArkClient, params: dict[str, Any]) -> ReportResult:
+    created_from = _parse_day(params.get("created_from"), "Creadas desde")
+    created_to = _parse_day(params.get("created_to"), "Creadas hasta")
     accounts = await client.list_accounts()
-    rows = compute_account_inventory(accounts)
+    rows = filter_created_between(compute_account_inventory(accounts), created_from, created_to)
+    rows = filter_by_keywords(
+        rows, params.get("safe"), params.get("platform"), params.get("windows")
+    )
     managed = sum(1 for r in rows if r["autoManaged"])
     failed = sum(1 for r in rows if str(r["cpmStatus"] or "").lower() in ("failure", "failed"))
-    return ReportResult(
-        columns=_COLUMNS,
-        rows=rows,
-        meta={"total": len(rows), "gestion_automatica": managed, "en_falla": failed},
-    )
+    meta: dict[str, Any] = {"total": len(rows), "gestion_automatica": managed, "en_falla": failed}
+    if created_from or created_to:
+        # resumen por mes de creación (AAAA-MM -> cantidad), para segmentar
+        by_month = Counter(r["createdMonth"] for r in rows)
+        meta.update({f"creadas_{m}": n for m, n in sorted(by_month.items())})
+    return ReportResult(columns=_COLUMNS, rows=rows, meta=meta)
+
+
+def _xlsx(data: dict[str, Any], tenant_name: str) -> bytes:
+    # import diferido: openpyxl sólo hace falta al exportar
+    from app.reports.xlsx import build_account_inventory_xlsx
+
+    return build_account_inventory_xlsx(data, tenant_name)
 
 
 report = Report(
@@ -86,9 +227,48 @@ report = Report(
     label="Inventario detallado de cuentas",
     description=(
         "Todas las cuentas del tenant con estado de gestión del CPM y últimas "
-        "fechas de cambio / verificación / reconciliación."
+        "fechas de cambio / verificación / reconciliación. Con «Creadas desde / "
+        "hasta» lista sólo las cuentas creadas en ese período, por mes de creación. "
+        "«Safe» y «Plataforma» filtran por palabra clave (no hace falta el nombre exacto)."
     ),
     run=_run,
+    xlsx=_xlsx,
+    params=[
+        Param(
+            "safe",
+            "Safe",
+            help="opcional — palabra clave en cualquier parte del nombre (ej. prod); coma = o",
+            advanced=True,
+        ),
+        Param(
+            "platform",
+            "Plataforma",
+            help="opcional — palabras clave en orden (ej. win-loc); coma = o",
+            advanced=True,
+        ),
+        Param(
+            "windows",
+            "Cuentas Windows",
+            "select",
+            options=[WIN_LOCAL, WIN_DOMAIN],
+            help="opcional — sólo plataformas Windows; las de dominio son las con Remote Machines",
+            advanced=True,
+        ),
+        Param(
+            "created_from",
+            "Creadas desde",
+            "date",
+            help="opcional — inclusive",
+            advanced=True,
+        ),
+        Param(
+            "created_to",
+            "Creadas hasta",
+            "date",
+            help="opcional — inclusive",
+            advanced=True,
+        ),
+    ],
 )
 
 
@@ -125,7 +305,7 @@ _FULL_COLUMNS = [
 
 
 def compute_account_inventory_full(
-    accounts: list[dict[str, Any]], activities_by_id: dict[str, list | None]
+    accounts: list[dict[str, Any]], activities_by_id: dict[str, list[Any] | None]
 ) -> list[dict[str, Any]]:
     rows = compute_account_inventory(accounts)
     for row in rows:

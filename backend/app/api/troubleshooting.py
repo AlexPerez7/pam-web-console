@@ -8,6 +8,8 @@ Inventario: cualquier `viewer+` puede verla.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +27,7 @@ router = APIRouter(prefix="/tenants/{tenant_id}/troubleshooting", tags=["trouble
 _viewer = require_tenant_access(OperatorRole.viewer)
 
 
-async def _compute(tenant_id: str, session: AsyncSession) -> dict:
+async def _compute(tenant_id: str, session: AsyncSession) -> dict[str, Any]:
     async with tenant_client(tenant_id, session) as (_, client):
         accounts = await client.list_accounts()
     acc = analysis.analyze_accounts(accounts)
@@ -50,9 +52,9 @@ async def account_errors(
     refresh: bool = Query(False),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     key = f"pam:troubleshooting:{tenant_id}"
-    data: dict | None = None
+    data: dict[str, Any] | None = None
     if not refresh:
         data = await cache.get_json(key)
         if data is not None:

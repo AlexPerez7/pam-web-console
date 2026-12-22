@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 import httpx
 
@@ -38,7 +39,7 @@ class VendorStatusError(Exception):
     """No se pudo consultar status.cyberark.com (red, timeout, respuesta inesperada)."""
 
 
-def _notice_dict(n: dict) -> dict:
+def _notice_dict(n: dict[str, Any]) -> dict[str, Any]:
     latest = n.get("latest_update") or {}
     return {
         "id": n["id"],
@@ -56,7 +57,7 @@ def _notice_dict(n: dict) -> dict:
     }
 
 
-async def fetch_summary(transport: httpx.AsyncBaseTransport | None = None) -> dict:
+async def fetch_summary(transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     """Arma el resumen: estado general + productos raíz + notices en curso/futuras."""
     async with httpx.AsyncClient(timeout=_TIMEOUT, transport=transport) as http:
         try:

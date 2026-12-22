@@ -15,7 +15,7 @@ def secret_key_is_secure(key: str) -> bool:
 class Settings(BaseSettings):
     """
     Config de la API. Todas las variables llevan prefijo PAM_ salvo las que
-    inyecta docker-compose. Los SECRETOS de tenants NO viven acá: se piden en
+    inyecta docker-compose. Los SECRETOS de tenants NO viven aquí: se piden en
     runtime al secret store (sops/age -> OpenBao). Ver docs/PLAN.md §5.3.
     """
 
@@ -83,6 +83,16 @@ class Settings(BaseSettings):
     # no esto) y el rate-limit de escritura (`write_max_per_window`) sigue
     # aplicando por separado.
     write_object_cap: int = 50
+    # Tope propio para reasignar el PSM de varias plataformas de una
+    # (`platform.psm.update.bulk`). Un parche de PSM mueve decenas de
+    # plataformas de una vez; cada una lleva su propio backup, verificación
+    # y rollback automático, así que el lote no suma riesgo estructural y
+    # no tiene sentido acotarlo con el circuit breaker general.
+    platform_psm_bulk_cap: int = 100
+    # Tope propio de `safe.member.copy`, en pares safe-destino (no en
+    # safes): copiar las membresías de un usuario a 2 destinos ocupa el
+    # doble que a uno. Decisión de Alex (2026-12-11, spec safe-member-copy).
+    member_copy_cap: int = 50
 
     # rate-limit general de lecturas (GET), vía middleware -- protege al
     # service account COMPARTIDO de cada tenant de un cliente descontrolado
@@ -96,7 +106,7 @@ class Settings(BaseSettings):
 
     # aprobación de un segundo operador para las ops de Fase 3 (las que
     # tienen confirmación reforzada). platform_admin ejecuta directo; el
-    # resto deja una solicitud pendiente. Ver docs/specs/dual-approval.md.
+    # resto deja una solicitud pendiente. Ver docs/specs/done/dual-approval.md.
     dual_approval_enabled: bool = True
     approval_ttl_hours: int = 24
 
@@ -151,6 +161,32 @@ class Settings(BaseSettings):
     # cachea métricas agregadas. TTL corto y apagado por default a propósito.
     itr_cache_ttl: int = 1800
 
+    # Snapshots previos a operaciones destructivas (object_snapshots): días de
+    # retención antes de que el job diario los borre. 0 = conservar todo.
+    snapshot_retention_days: int = 90
+    snapshot_retention_hour: int = 4
+    # Helper Windows que lee la licencia del Vault por el puerto 1858 (fase 2 de
+    # docs/specs/license-capacity-login-activity.md, runbook helper-licencia-vault).
+    # Vacío = función apagada. La clave privada SSH vive en el secret store, en la
+    # entrada `license_helper` (campos `private_key` y `host_key`), nunca en .env.
+    license_helper_host: str = ""
+    license_helper_port: int = 22
+    license_helper_user: str = "pam-license"
+    license_helper_timeout: int = 90
+    # ITR mensual programado (docs/specs/done/itr-programado.md): retención de los
+    # HTML guardados. Se aplican los tres límites; 0 = sin límite. Nunca se
+    # borra el último informe ok de cada tenant.
+    itr_report_retention_months: int = 6
+    itr_report_keep_per_tenant: int = 6
+    itr_report_max_total_mb: int = 500
+    # copia en carpeta de los ITR que genera el worker
+    # (docs/specs/done/itr-export-carpeta.md). Vacío = apagada; en el server es
+    # `/itr-export`, el volumen que monta sólo el worker. 0 días = no limpiar.
+    itr_export_dir: str = ""
+    itr_export_keep_days: int = 30
+    # hora (zona del worker) del cron mensual y del job diario de retención
+    itr_monthly_cron_hour: int = 3
+    itr_retention_cron_hour: int = 4
     # tope de filas de un CSV de onboarding masivo (Fase 4,
     # account.create.bulk) — v1 es síncrono (sin cola de jobs), este cap
     # evita una request eterna. Ver docs/specs/done/account-bulk-onboard.md.
@@ -180,28 +216,52 @@ class Settings(BaseSettings):
     # una alerta que sigue abierta recuerda cada tantas horas, no en cada
     # corrida del cron (evita spam por un problema que tarda en resolverse).
     # 24 desde el 2026-10-07 (antes 6: unas 44 tarjetas al día por alertas
-    # crónicas); el heartbeat diario ya resume cuántas siguen activas.
-    alerts_renotify_after_hours: int = 24
+    # crónicas); 72 desde el 2026-10-16 (pedido de Alex: que un componente
+    # caído por días no avise a diario). El heartbeat diario ya resume
+    # cuántas siguen activas; empeorar (11/13 -> 5/13) avisa igual, de inmediato.
+    alerts_renotify_after_hours: int = 72
     # `component_down` no cuenta una instancia desconectada que PAM Web Console no ve
     # conectada (ni CyberArk registra un login) hace más de tantos días: se
     # asume dada de baja y queda sólo en System Health
-    # (docs/specs/alert-delivery.md, req. 7).
+    # (docs/specs/done/alert-delivery.md, req. 7).
     alerts_stale_instance_days: int = 7
     # zona horaria con la que se muestran las ventanas de mantenimiento en los avisos
     alerts_timezone: str = "America/Santiago"
+    # zona horaria del reporte ITR: fechas/horas mostradas, horario laboral y
+    # distribución de sesiones por hora. Una sola para todos los tenants
+    # (docs/specs/done/itr-correcciones-acme.md, punto 3a).
+    itr_timezone: str = "America/Santiago"
     # hora local (de `alerts_timezone`) a la que se manda el "heartbeat" diario
     # de las alertas a Teams; -1 lo desactiva. Si deja de llegar, el flujo de
-    # Teams o el worker están caídos (docs/specs/alert-delivery.md).
+    # Teams o el worker están caídos (docs/specs/done/alert-delivery.md).
     alerts_heartbeat_hour: int = 9
-    # Debounce de `component_down` (docs/specs/alert-delivery.md): se abre
+    # Debounce de `component_down` (docs/specs/done/alert-delivery.md): se abre
     # recién tras verse en tantas corridas seguidas y se resuelve tras tantas
     # corridas limpias seguidas. 1 = sin debounce. Cada corrida suma
     # `alerts_check_interval_minutes` de demora a la alerta real.
+    # Reglas que se evalúan, se auditan y se ven en /alerts pero NO avisan a
+    # Teams/email (csv). Por defecto las de inventario: son crónicas y un
+    # tenant con muchas cuentas viejas sin gestión inundaría el chat.
+    alerts_silent_rules: str = "unmanaged_account,safe_without_cpm"
+    # Reglas apagadas (csv): no se evalúan ni llaman a CyberArk, y sus alertas
+    # abiertas se borran (nunca avisaron). Las de inventario arrancan apagadas
+    # (2026-10-16, pedido de Alex): con datos reales daban cientos de cuentas
+    # crónicas; para encenderlas, vaciar esta variable.
+    alerts_disabled_rules: str = "unmanaged_account,safe_without_cpm"
+    # palabras (separadas por coma) que, si aparecen en el asunto de un aviso de
+    # status.cyberark.com, lo descartan (productos que ningún cliente usa, ej. EPM)
+    alerts_vendor_ignored_keywords: str = ""
     alerts_confirm_runs: int = 2
     alerts_resolve_runs: int = 2
     # URL base de la UI para armar links en los avisos (ej.
-    # "https://192.168.10.10"); vacío = los avisos salen sin link a PAM Web Console
+    # "https://192.168.10.10"); vacío = los avisos salen sin link a PAM Web Console.
+    # Admite varias separadas por coma ("https://pam.lab.local,
+    # https://192.168.10.11"): el aviso lleva un botón por cada una.
     alerts_ui_base_url: str = ""
+    # Certificado público que sirve PAM Web Console, para la regla `tls_cert_expiring`: el
+    # worker lo monta de sólo lectura (sólo `fullchain.pem`, nunca la llave).
+    # Vacío = no se evalúa.
+    tls_cert_file: str = "/run/tls/fullchain.pem"
     alerts_teams_webhook_url: str = ""
     alerts_smtp_host: str = ""
     alerts_smtp_port: int = 587
@@ -223,6 +283,12 @@ class Settings(BaseSettings):
     # Ver docs/specs/account-safe-delete.md.
     backups_age_key: str = "/run/secrets/backups-age.key"
     backups_age_recipient: str = ""
+
+    # Export del audit log a segmentos cifrados (docs/specs/audit-worm-export.md).
+    # Sólo la clave PÚBLICA age: la privada NO está en los servidores (se guarda
+    # en Bitwarden y se usa a mano con `verify-audit --contra-export`).
+    audit_export_age_recipient: str = ""
+    audit_export_dir: str = "/audit-export"
 
     # Reproducción embebida de grabaciones PSM (SCPR/ScreenPressor -> MP4).
     # `scpr_decode` se compila en la imagen (ver backend/tools/scpr_decode/),

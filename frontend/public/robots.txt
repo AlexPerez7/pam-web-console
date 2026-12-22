@@ -1,0 +1,3 @@
+# PAM Web Console es una consola interna: nada debe indexarse.
+User-agent: *
+Disallow: /

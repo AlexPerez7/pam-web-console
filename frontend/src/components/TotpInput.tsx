@@ -77,7 +77,7 @@ export function TotpInput({
       role="group"
       aria-label="Código de verificación de 6 dígitos"
       aria-describedby={describedBy}
-      className="flex gap-2"
+      className="flex gap-1.5 sm:gap-2"
       onPaste={(e) => {
         const pasted = e.clipboardData.getData("text").replace(/\D/g, "");
         if (!pasted) return;
@@ -104,7 +104,7 @@ export function TotpInput({
           aria-label={`Dígito ${i + 1} de ${LENGTH}`}
           aria-invalid={invalid || undefined}
           className={cn(
-            "h-12 w-11 rounded-md border bg-card text-center text-lg font-semibold tabular-nums text-foreground",
+            "h-12 w-10 rounded-md border sm:w-11 bg-card text-center text-lg font-semibold tabular-nums text-foreground",
             "transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
             "disabled:cursor-not-allowed disabled:opacity-50",
             invalid ? "border-destructive" : "border-input",

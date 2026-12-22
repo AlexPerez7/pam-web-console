@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/table";
 import { ApiError, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { roleAtLeast } from "@/lib/roles";
 import {
   OPERATOR_ROLES,
   type Assignment,
@@ -55,6 +56,7 @@ export default function Operators() {
   const [pwdFor, setPwdFor] = useState<OperatorAdmin | null>(null);
   const [editFor, setEditFor] = useState<OperatorAdmin | null>(null);
   const [assignFor, setAssignFor] = useState<OperatorAdmin | null>(null);
+  const [deleteFor, setDeleteFor] = useState<OperatorAdmin | null>(null);
   const reload = () => qc.invalidateQueries({ queryKey: ["operators"] });
 
   const patch = useMutation({
@@ -126,6 +128,8 @@ export default function Operators() {
             <TableBody>
               {list.data.map((o) => {
                 const self = o.id === me?.id;
+                // una cuenta super_admin solo la gestiona otro super_admin
+                const locked = o.role === "super_admin" && me?.role !== "super_admin";
                 return (
                   <TableRow key={o.id}>
                     <TableCell>
@@ -138,14 +142,14 @@ export default function Operators() {
                     <TableCell>
                       <Select
                         value={o.role}
-                        disabled={self || patch.isPending}
+                        disabled={self || locked || patch.isPending}
                         onValueChange={(v) => patch.mutate({ id: o.id, body: { role: v } })}
                       >
                         <SelectTrigger aria-label={`Rol de ${o.username}`} className="h-8 w-40 text-xs">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {OPERATOR_ROLES.map((r) => (
+                          {OPERATOR_ROLES.filter((r) => r !== "super_admin" || me?.role === "super_admin").map((r) => (
                             <SelectItem key={r} value={r}>
                               {r}
                             </SelectItem>
@@ -169,13 +173,15 @@ export default function Operators() {
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-2">
-                        <Button size="sm" variant="outline" onClick={() => setEditFor(o)}>
+                        <Button size="sm" variant="outline" disabled={locked}
+                          onClick={() => setEditFor(o)}>
                           Editar
                         </Button>
-                        <Button size="sm" variant="outline" onClick={() => setPwdFor(o)}>
+                        <Button size="sm" variant="outline" disabled={locked}
+                          onClick={() => setPwdFor(o)}>
                           Contraseña
                         </Button>
-                        {o.role !== "platform_admin" && (
+                        {!roleAtLeast(o.role, "platform_admin") && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -187,7 +193,7 @@ export default function Operators() {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!o.totp_enrolled}
+                          disabled={!o.totp_enrolled || locked}
                           onClick={() => resetTotp.mutate(o.id)}
                         >
                           Reset TOTP
@@ -202,6 +208,16 @@ export default function Operators() {
                             }
                           >
                             {o.is_active ? "Desactivar" : "Activar"}
+                          </Button>
+                        )}
+                        {!self && !o.is_active && !locked && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-danger-ink"
+                            onClick={() => setDeleteFor(o)}
+                          >
+                            Eliminar
                           </Button>
                         )}
                       </div>
@@ -241,6 +257,15 @@ export default function Operators() {
           setPwdFor(null);
         }}
       />
+      <DeleteDialog
+        target={deleteFor}
+        onClose={() => setDeleteFor(null)}
+        onDone={() => {
+          setBanner("Operador eliminado. Su historial en el audit log se conserva.");
+          setDeleteFor(null);
+          reload();
+        }}
+      />
       <AssignmentsDialog
         target={assignFor}
         onClose={() => setAssignFor(null)}
@@ -250,6 +275,73 @@ export default function Operators() {
         }}
       />
     </div>
+  );
+}
+
+function DeleteDialog({
+  target,
+  onClose,
+  onDone,
+}: {
+  target: OperatorAdmin | null;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (target) {
+      setTyped("");
+      setErr(null);
+    }
+  }, [target]);
+
+  const m = useMutation({
+    mutationFn: () =>
+      api(`/operators/${target!.id}?confirm=${encodeURIComponent(typed)}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      toast({ title: "Operador eliminado", description: target?.username });
+      onDone();
+    },
+    onError: (e) => setErr(errMsg(e)),
+  });
+
+  return (
+    <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogTitle>{target ? `Eliminar a ${target.username}` : ""}</DialogTitle>
+        <Alert variant="destructive">
+          Esta acción no se puede deshacer. Se borran sus accesos por tenant y
+          sus sesiones, y se cancelan sus solicitudes de aprobación pendientes.
+          El historial del audit log y de aprobaciones se conserva, y el
+          usuario no podrá volver a crearse con ese nombre.
+        </Alert>
+        <Field label={`Escriba "${target?.username ?? ""}" para confirmar`}>
+          <Input
+            value={typed}
+            autoComplete="off"
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </Field>
+        {err && <Alert variant="destructive">{err}</Alert>}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={m.isPending || !target || typed !== target.username}
+            onClick={() => m.mutate()}
+          >
+            {m.isPending && <Loader2 className="animate-spin" />}
+            Eliminar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -333,7 +425,7 @@ function AssignmentsDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_ACCESS}>sin acceso</SelectItem>
-                  {OPERATOR_ROLES.map((role) => (
+                  {OPERATOR_ROLES.filter((r) => r !== "super_admin").map((role) => (
                     <SelectItem key={role} value={role}>
                       {role}
                     </SelectItem>
@@ -385,6 +477,7 @@ function CreateDialog({
   onOpenChange: (o: boolean) => void;
   onDone: () => void;
 }) {
+  const { operator: me } = useAuth();
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -437,7 +530,7 @@ function CreateDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {OPERATOR_ROLES.map((r) => (
+              {OPERATOR_ROLES.filter((r) => r !== "super_admin" || me?.role === "super_admin").map((r) => (
                 <SelectItem key={r} value={r}>
                   {r}
                 </SelectItem>

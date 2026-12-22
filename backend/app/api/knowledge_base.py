@@ -7,6 +7,8 @@ documentación propia de PAM Web Console.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -14,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import audit
 from app.core.deps import require_any_tenant_role
+from app.core.validation import DbId, NoNulStr
 from app.db import get_session
 from app.models import KbArticle, Operator, OperatorRole
 
@@ -23,7 +26,7 @@ _reader = require_any_tenant_role(OperatorRole.viewer)
 _writer = require_any_tenant_role(OperatorRole.operator)
 
 
-def _article_dict(a: KbArticle) -> dict:
+def _article_dict(a: KbArticle) -> dict[str, Any]:
     return {
         "id": a.id,
         "category": a.category,
@@ -40,19 +43,19 @@ def _article_dict(a: KbArticle) -> dict:
 
 
 class KbArticleIn(BaseModel):
-    category: str = Field(min_length=1, max_length=40)
-    title: str = Field(min_length=1, max_length=200)
-    error_pattern: str = Field(min_length=1, max_length=300)
-    cause: str = Field(min_length=1)
-    solution: str = Field(min_length=1)
-    source_url: str | None = None
+    category: NoNulStr = Field(min_length=1, max_length=40)
+    title: NoNulStr = Field(min_length=1, max_length=200)
+    error_pattern: NoNulStr = Field(min_length=1, max_length=300)
+    cause: NoNulStr = Field(min_length=1)
+    solution: NoNulStr = Field(min_length=1)
+    source_url: NoNulStr | None = Field(default=None, max_length=500)
 
 
 @router.get("")
 async def list_articles(
     op: Operator = Depends(_reader),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     result = await session.execute(select(KbArticle).order_by(KbArticle.id))
     articles = result.scalars().all()
     await audit.record(
@@ -72,7 +75,7 @@ async def create_article(
     body: KbArticleIn,
     op: Operator = Depends(_writer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     article = KbArticle(**body.model_dump(), created_by=op.username, updated_by=op.username)
     session.add(article)
     await session.flush()
@@ -92,10 +95,10 @@ async def create_article(
 
 @router.get("/{article_id}")
 async def get_article(
-    article_id: int,
+    article_id: DbId,
     op: Operator = Depends(_reader),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     article = await session.get(KbArticle, article_id)
     if article is None:
         raise HTTPException(status_code=404, detail="artículo no encontrado")
@@ -104,11 +107,11 @@ async def get_article(
 
 @router.put("/{article_id}")
 async def update_article(
-    article_id: int,
+    article_id: DbId,
     body: KbArticleIn,
     op: Operator = Depends(_writer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     article = await session.get(KbArticle, article_id)
     if article is None:
         raise HTTPException(status_code=404, detail="artículo no encontrado")
@@ -131,10 +134,10 @@ async def update_article(
 
 @router.delete("/{article_id}")
 async def delete_article(
-    article_id: int,
+    article_id: DbId,
     op: Operator = Depends(_writer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     article = await session.get(KbArticle, article_id)
     if article is None:
         raise HTTPException(status_code=404, detail="artículo no encontrado")

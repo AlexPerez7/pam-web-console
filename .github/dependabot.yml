@@ -37,3 +37,26 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  # Las imágenes base van fijadas por digest (R10): Dependabot propone el
+  # digest nuevo cuando sale una versión, para revisarlo en un PR.
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Un salto de versión mayor de postgres exige migrar los datos
+      # (pg_upgrade), no basta cambiar el digest.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+

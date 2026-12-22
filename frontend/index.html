@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- "Agregar a pantalla de inicio" (docs/specs/done/vista-mobile.md). El
+         service worker (docs/specs/pwa.md) sólo guarda la interfaz, nunca
+         datos de /api: no hay modo offline con datos. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#002142" />
+    <meta name="apple-mobile-web-app-title" content="PAM Web Console" />
+    <meta name="robots" content="noindex, nofollow" />
     <title>PAM Web Console</title>
   </head>
   <body>

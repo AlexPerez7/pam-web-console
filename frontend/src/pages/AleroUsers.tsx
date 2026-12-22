@@ -12,6 +12,7 @@ import type { AleroUserRow, AleroUsersResponse } from "@/lib/types";
 const cols: Column<AleroUserRow>[] = [
   {
     key: "fullName",
+    mobile: "title",
     header: "Usuario",
     width: 260,
     render: (r) => (
@@ -27,18 +28,21 @@ const cols: Column<AleroUserRow>[] = [
   },
   {
     key: "role",
+    mobile: "subtitle",
     header: "Rol",
     render: (r) => <Badge variant={r.role === "TenantAdmin" ? "info" : "neutral"}>{aleroRoleLabel(r.role)}</Badge>,
     sortValue: (r) => r.role,
   },
   {
     key: "status",
+    mobile: "badge",
     header: "Estado",
     render: (r) => <AleroStatusBadge status={r.status} />,
     sortValue: (r) => r.status,
   },
   {
     key: "lastLogin",
+    mobile: "meta",
     header: "Último login (app)",
     render: (r) => (
       <span title={fmtDateTime(r.lastLogin)} className="text-muted-foreground">
@@ -49,6 +53,7 @@ const cols: Column<AleroUserRow>[] = [
   },
   {
     key: "appVersion",
+    mobile: "meta",
     header: "Versión app",
     render: (r) => dash(r.appVersion),
     sortValue: (r) => r.appVersion,

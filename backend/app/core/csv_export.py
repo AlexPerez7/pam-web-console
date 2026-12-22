@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-Extractor = Callable[[dict], Any]
+Extractor = Callable[[dict[str, Any]], Any]
 Column = tuple[str, Extractor]
 
 
@@ -21,7 +21,7 @@ def dotted(path: str) -> Extractor:
     """Extractor por ruta con puntos: `dotted("general.id")`."""
     parts = path.split(".")
 
-    def _get(row: dict) -> Any:
+    def _get(row: dict[str, Any]) -> Any:
         cur: Any = row
         for p in parts:
             if not isinstance(cur, dict):
@@ -57,7 +57,7 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
-def to_csv(rows: list[dict], columns: list[Column]) -> str:
+def to_csv(rows: list[dict[str, Any]], columns: list[Column]) -> str:
     """Cabecera + una fila por objeto. Line terminator CRLF (Excel-friendly)."""
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\r\n")

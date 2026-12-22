@@ -25,10 +25,12 @@ function roleTypeLabel(v: string | null | undefined): string {
   return ROLE_TYPE_LABELS[v] ?? v;
 }
 
+// Tarjeta en celular: rol / descripción; organización; tipo
 const cols: Column<IdentityRoleRow>[] = [
   {
     key: "name",
     header: "Rol",
+    mobile: "title",
     render: (r) => dash(r.name),
     sortValue: (r) => r.name,
     filterable: false,
@@ -37,6 +39,7 @@ const cols: Column<IdentityRoleRow>[] = [
     key: "roleType",
     header: "Tipo",
     width: 110,
+    mobile: "badge",
     render: (r) => roleTypeLabel(r.roleType),
     sortValue: (r) => r.roleType,
     filterable: false,
@@ -45,6 +48,7 @@ const cols: Column<IdentityRoleRow>[] = [
     key: "description",
     header: "Descripción",
     width: 320,
+    mobile: "subtitle",
     render: (r) => dash(r.description),
     sortValue: (r) => r.description,
     filterable: false,
@@ -53,6 +57,7 @@ const cols: Column<IdentityRoleRow>[] = [
     key: "organization",
     header: "Organización",
     width: 160,
+    mobile: "meta",
     render: (r) => dash(r.organization),
     sortValue: (r) => r.organization,
     filterable: false,

@@ -6,10 +6,12 @@ Lo consume `app.api.writes` a través de `writeop.run_write`. Ver
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.core.writeop import Plan
 
 
-def plan_session_terminate(current: dict, _changes: dict) -> Plan:
+def plan_session_terminate(current: dict[str, Any], _changes: dict[str, Any]) -> Plan:
     """`current` = objeto de `client.get_live_session(id)`. Acción, no
     edición: sin diff, sin `confirm_phrase` — terminar una sesión no borra
     nada persistente (el usuario se puede reconectar), mismo criterio que

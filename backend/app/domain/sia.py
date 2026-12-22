@@ -67,7 +67,7 @@ def _utc(v: Any) -> Any:
     return v
 
 
-def _list(v: Any) -> list:
+def _list(v: Any) -> list[Any]:
     return v if isinstance(v, list) else []
 
 
@@ -109,7 +109,7 @@ def strip_sensitive(value: Any) -> Any:
 # ------------------------------------------------------------------ #
 # Políticas
 # ------------------------------------------------------------------ #
-def _uap_principals(p: dict) -> list[dict]:
+def _uap_principals(p: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
             "type": str(_g(x, "type") or "").lower() or "user",
@@ -120,12 +120,12 @@ def _uap_principals(p: dict) -> list[dict]:
     ]
 
 
-def _change(meta: dict, key: str) -> tuple[Any, Any]:
+def _change(meta: dict[str, Any], key: str) -> tuple[Any, Any]:
     info = _g(meta, key) or {}
     return _g(info, "time"), _g(info, "user")
 
 
-def uap_policy_row(p: dict, kind: str) -> dict:
+def uap_policy_row(p: dict[str, Any], kind: str) -> dict[str, Any]:
     meta = _g(p, "metadata") or {}
     tf = _g(meta, "timeFrame") or {}
     ent = _g(meta, "policyEntitlement") or {}
@@ -157,8 +157,8 @@ def uap_policy_row(p: dict, kind: str) -> dict:
     }
 
 
-def _legacy_principals(user_data: Any) -> list[dict]:
-    out: list[dict] = []
+def _legacy_principals(user_data: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     for kind, key in (("user", "users"), ("group", "groups"), ("role", "roles")):
         for x in _list(_g(user_data, key)):
             out.append(
@@ -171,7 +171,7 @@ def _legacy_principals(user_data: Any) -> list[dict]:
     return out
 
 
-def legacy_policy_row(p: dict, kind: str) -> dict:
+def legacy_policy_row(p: dict[str, Any], kind: str) -> dict[str, Any]:
     locations = _list(_g(p, "platforms")) or _list(_g(p, "providers"))
     rules = _list(_g(p, "userAccessRules"))
     rule_names = _list(_g(p, "ruleNames"))
@@ -212,7 +212,7 @@ _DAYS_EN = {
 }
 
 
-def _days(values: list) -> list[str]:
+def _days(values: list[Any]) -> list[str]:
     out = []
     for d in values:
         if isinstance(d, int) and 0 <= d <= 6:
@@ -241,7 +241,7 @@ def _describe(value: Any, prefix: str = "") -> list[str]:
     return lines
 
 
-def _key_values(items: Any) -> list[dict]:
+def _key_values(items: Any) -> list[dict[str, Any]]:
     """Tags/labels de nube: `[{key, value: [..]}]`."""
     return [
         {"key": str(_g(t, "key") or ""), "values": [str(v) for v in _list(_g(t, "value"))]}
@@ -262,12 +262,12 @@ _CLOUD_FIELDS = {
 }
 
 
-def _uap_targets(p: dict, kind: str) -> list[dict]:
+def _uap_targets(p: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     """Targets de una política UAP, por ubicación. Formas del SDK: VM
     `{"FQDN/IP": {fqdnRules, ipRules}}` o `{"AWS"|"Azure"|"GCP": {...}}`; DB
     `{"FQDN/IP": {instances: [...]}}`. Una forma desconocida va como `other`
     (líneas legibles), nunca se descarta."""
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     targets = strip_sensitive(_g(p, "targets") or {})
     if not isinstance(targets, dict):
         return out
@@ -331,12 +331,12 @@ def _uap_targets(p: dict, kind: str) -> list[dict]:
     return out
 
 
-def _uap_vm_permissions(p: dict) -> dict:
+def _uap_vm_permissions(p: dict[str, Any]) -> dict[str, Any]:
     """`behavior.connectAs.{ssh, rdp}` de una política de VM."""
     connect = _g(_g(p, "behavior") or {}, "connectAs") or {}
     ssh = _g(connect, "ssh")
     rdp = _g(connect, "rdp")
-    out: dict = {"ssh": None, "rdp": None}
+    out: dict[str, Any] = {"ssh": None, "rdp": None}
     if isinstance(ssh, dict):
         out["ssh"] = {"username": _g(ssh, "username")}
     if isinstance(rdp, dict):
@@ -355,7 +355,7 @@ def _uap_vm_permissions(p: dict) -> dict:
     return out
 
 
-def uap_policy_detail(p: dict, kind: str) -> dict:
+def uap_policy_detail(p: dict[str, Any], kind: str) -> dict[str, Any]:
     row = uap_policy_row(p, kind)
     cond = _g(p, "conditions") or {}
     window = _g(cond, "accessWindow") or {}
@@ -385,10 +385,10 @@ def uap_policy_detail(p: dict, kind: str) -> dict:
     }
 
 
-def legacy_policy_detail(p: dict, kind: str) -> dict:
+def legacy_policy_detail(p: dict[str, Any], kind: str) -> dict[str, Any]:
     row = legacy_policy_row(p, kind)
     rules = []
-    principals: list[dict] = []
+    principals: list[dict[str, Any]] = []
     for r in _list(_g(p, "userAccessRules")):
         ci = _g(r, "connectionInformation") or {}
         rp = _legacy_principals(_g(r, "userData"))
@@ -446,14 +446,14 @@ def duration_seconds(v: Any) -> int | None:
     return None
 
 
-def is_sia_session(s: dict) -> bool:
+def is_sia_session(s: dict[str, Any]) -> bool:
     """Session Monitoring es compartido: se queda sólo lo de SIA. Una sesión
     sin `applicationCode` se muestra (nunca se oculta algo por no conocerlo)."""
     code = _g(s, "applicationCode")
     return code is None or str(code).upper() in SIA_APP_CODES
 
 
-def session_row(s: dict) -> dict:
+def session_row(s: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(_g(s, "sessionId") or ""),
         "status": str(_g(s, "sessionStatus") or ""),
@@ -474,7 +474,7 @@ def session_row(s: dict) -> dict:
     }
 
 
-def activity_row(a: dict) -> dict:
+def activity_row(a: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(_g(a, "uuid") or ""),
         "timestamp": _utc(_g(a, "timestamp")),
@@ -490,7 +490,7 @@ def activity_row(a: dict) -> dict:
 # ------------------------------------------------------------------ #
 # Targets
 # ------------------------------------------------------------------ #
-def db_target_row(d: dict) -> dict:
+def db_target_row(d: dict[str, Any]) -> dict[str, Any]:
     prov = _g(d, "providerInfo") or {}
     services = [_name(x) for x in _list(_g(d, "services"))]
     return {
@@ -508,7 +508,7 @@ def db_target_row(d: dict) -> dict:
     }
 
 
-def target_set_row(t: dict) -> dict:
+def target_set_row(t: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": _g(t, "name") or "",
         "type": _g(t, "type"),
@@ -523,7 +523,7 @@ def target_set_row(t: dict) -> dict:
 # ------------------------------------------------------------------ #
 # Secretos — LISTA BLANCA, campo por campo
 # ------------------------------------------------------------------ #
-def db_secret_row(s: dict) -> dict:
+def db_secret_row(s: dict[str, Any]) -> dict[str, Any]:
     store = _g(s, "secretStore") or {}
     exposed = _g(s, "secretExposedData") or {}
     link = _g(s, "secretLink") or {}
@@ -546,7 +546,7 @@ def db_secret_row(s: dict) -> dict:
     }
 
 
-def _details(raw: Any) -> dict:
+def _details(raw: Any) -> dict[str, Any]:
     """`secret_details` viene como objeto o como JSON en un string (el SDK
     en Go contempla las dos formas)."""
     if isinstance(raw, str):
@@ -557,15 +557,15 @@ def _details(raw: Any) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def secret_id(s: dict) -> str:
+def secret_id(s: dict[str, Any]) -> str:
     return str(_g(s, "secretId") or "")
 
 
-def secret_type(s: dict) -> str:
+def secret_type(s: dict[str, Any]) -> str:
     return str(_g(s, "secretType") or "")
 
 
-def _pcloud_ref(s: dict, resolved: dict | None = None) -> dict:
+def _pcloud_ref(s: dict[str, Any], resolved: dict[str, Any] | None = None) -> dict[str, Any]:
     """Safe y nombre de la cuenta de Privilege Cloud a la que apunta una
     strong account `PCloudAccount`. En Globex la lista no los trae: vienen
     de `retrieve_pcloud_account_by_admin` (`resolved`). Si no, pueden venir
@@ -581,7 +581,7 @@ def _pcloud_ref(s: dict, resolved: dict | None = None) -> dict:
     }
 
 
-def vm_secret_row(s: dict, pcloud: dict | None = None) -> dict:
+def vm_secret_row(s: dict[str, Any], pcloud: dict[str, Any] | None = None) -> dict[str, Any]:
     """Strong account de VM. Formas de `cyberark/idsec-sdk-golang`
     (`IdsecSIAVMSecret`): `secret_details = {account_domain,
     ephemeral_domain_user_data: {domain_controller: {...},
@@ -624,12 +624,12 @@ def vm_secret_row(s: dict, pcloud: dict | None = None) -> dict:
 
 
 def strong_accounts(
-    vm_secrets: list[dict],
-    target_sets: list[dict],
-    db_secrets: list[dict],
-    db_resources: list[dict],
-    pcloud_accounts: dict[str, dict | None] | None = None,
-) -> dict:
+    vm_secrets: list[dict[str, Any]],
+    target_sets: list[dict[str, Any]],
+    db_secrets: list[dict[str, Any]],
+    db_resources: list[dict[str, Any]],
+    pcloud_accounts: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
     """La página "Strong accounts" del portal: cuentas fuertes de VM con los
     target sets que las usan ("Manage target set items") y de DB con las
     bases que las usan. Lo que apunta a un secreto que no está en la lista
@@ -712,7 +712,7 @@ def _scalar(v: Any) -> bool:
     return isinstance(v, str | int | float | bool)
 
 
-def settings_groups(raw: dict) -> list[dict]:
+def settings_groups(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """Settings agrupados por función, con etiquetas en español. Una clave
     desconocida se muestra con su nombre original (nunca se oculta)."""
     groups = []

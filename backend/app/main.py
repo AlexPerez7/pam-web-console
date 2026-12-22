@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.alero import router as alero_router
+from app.api.alerts import router as alerts_router
 from app.api.approvals import router as approvals_router
 from app.api.audit import router as audit_router
 from app.api.audit import tenant_router as tenant_audit_router
@@ -26,14 +27,17 @@ from app.api.health import router as health_router
 from app.api.identity import router as identity_router
 from app.api.inventory import router as inventory_router
 from app.api.itr import router as itr_router
+from app.api.itr_runs import router as itr_runs_router
 from app.api.knowledge_base import router as knowledge_base_router
 from app.api.operators import router as operators_router
+from app.api.psm_balance import router as psm_balance_router
 from app.api.recordings import router as recordings_router
 from app.api.reports import catalog_router as reports_catalog_router
 from app.api.reports import router as reports_router
 from app.api.search import router as search_router
 from app.api.setup import router as setup_router
 from app.api.sia import router as sia_router
+from app.api.snapshots import router as snapshots_router
 from app.api.system_health import router as system_health_router
 from app.api.tenants import router as tenants_router
 from app.api.troubleshooting import router as troubleshooting_router
@@ -55,7 +59,7 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    # otros hooks de startup/shutdown (pool de redis, secret store, etc.) van acá
+    # otros hooks de startup/shutdown (pool de redis, secret store, etc.) van aquí
     yield
 
 
@@ -101,7 +105,7 @@ async def read_rate_limit_middleware(
     """Rate-limit general de lecturas (GET) por operador, para proteger al
     service account COMPARTIDO de cada tenant de un cliente descontrolado.
     No reemplaza el chequeo de auth real (`current_operator`) -- si el token
-    falla acá, simplemente no se aplica el límite y el request sigue su
+    falla aquí, simplemente no se aplica el límite y el request sigue su
     curso normal (401 lo levanta el endpoint). Ver
     docs/specs/done/api-read-rate-limit.md."""
     auth_header = request.headers.get("authorization", "")
@@ -162,15 +166,19 @@ def create_app() -> FastAPI:
     app.include_router(system_health_router)
     app.include_router(vendor_status_router)
     app.include_router(writes_router)
+    app.include_router(psm_balance_router)
+    app.include_router(alerts_router)
     app.include_router(approvals_router)
     app.include_router(backups_router)
     app.include_router(platform_backups_router)
+    app.include_router(snapshots_router)
     app.include_router(troubleshooting_router)
     app.include_router(campaigns_router)
     app.include_router(compliance_router)
     app.include_router(knowledge_base_router)
     app.include_router(credentials_backup_router)
     app.include_router(itr_router)
+    app.include_router(itr_runs_router)
     app.include_router(reports_catalog_router)
     app.include_router(reports_router)
     app.include_router(audit_router)

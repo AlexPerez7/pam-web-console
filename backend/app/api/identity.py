@@ -1,5 +1,5 @@
 """Usuarios y roles de **Identity/SSO** (distintos de los usuarios/grupos
-del Vault, ver `app.api.inventory` `/users` y `/groups` — no viven acá).
+del Vault, ver `app.api.inventory` `/users` y `/groups` — no viven aquí).
 Sólo lectura — bloquear/desbloquear un usuario (`identity_user.lock`) vive
 en `app.api.writes`, como el resto de las escrituras. Ver
 `docs/specs/identity-users.md`.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,7 +52,7 @@ _ROLES_SQL_WITH_TYPE = (
 _ROLES_SQL_BASE = "SELECT ID, Name, Description FROM Role ORDER BY Name COLLATE NOCASE"
 
 
-def _user_row(u: dict) -> dict:
+def _user_row(u: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": u.get("ID"),
         "username": u.get("Username"),
@@ -61,7 +62,7 @@ def _user_row(u: dict) -> dict:
     }
 
 
-def _role_row(r: dict) -> dict:
+def _role_row(r: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": r.get("ID"),
         "name": r.get("Name"),
@@ -71,7 +72,7 @@ def _role_row(r: dict) -> dict:
     }
 
 
-def _member_row(m: dict) -> dict:
+def _member_row(m: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": m.get("Guid") or m.get("ID"),
         "name": m.get("Name"),
@@ -79,7 +80,7 @@ def _member_row(m: dict) -> dict:
     }
 
 
-async def _fetch_roles(client: CyberArkClient) -> list[dict]:
+async def _fetch_roles(client: CyberArkClient) -> list[dict[str, Any]]:
     for script in (_ROLES_SQL_FULL, _ROLES_SQL_WITH_TYPE, _ROLES_SQL_BASE):
         try:
             return await client.redrock_query(script)
@@ -97,8 +98,8 @@ async def identity_users(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client: CyberArkClient) -> list[dict]:
+) -> dict[str, Any]:
+    async def fetch(client: CyberArkClient) -> list[dict[str, Any]]:
         rows = await client.redrock_query(_USERS_SQL)
         return [_user_row(u) for u in rows]
 
@@ -113,8 +114,8 @@ async def identity_user_detail(
     user_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
-    async def fetch(client: CyberArkClient) -> dict:
+) -> dict[str, Any]:
+    async def fetch(client: CyberArkClient) -> dict[str, Any]:
         info, locked = await asyncio.gather(
             client.identity_get_user_info(user_id),
             client.identity_is_user_locked(user_id),
@@ -133,11 +134,11 @@ async def identity_roles(
     tenant_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Lista de roles de Identity — sólo lectura. Los miembros de un rol se
     piden aparte, al abrirlo (`/identity-roles/{role_id}/members`)."""
 
-    async def fetch(client: CyberArkClient) -> list[dict]:
+    async def fetch(client: CyberArkClient) -> list[dict[str, Any]]:
         rows = await _fetch_roles(client)
         return [_role_row(r) for r in rows]
 
@@ -152,11 +153,11 @@ async def identity_role_members(
     role_id: str,
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Miembros de un rol de Identity (usuarios, grupos y roles), como la
     pestaña "Members" del rol en Identity Administration. Sólo lectura."""
 
-    async def fetch(client: CyberArkClient) -> list[dict]:
+    async def fetch(client: CyberArkClient) -> list[dict[str, Any]]:
         rows = await client.identity_role_members(role_id)
         members = [_member_row(m) for m in rows]
         return sorted(members, key=lambda m: (str(m["type"] or ""), str(m["name"] or "").lower()))
@@ -175,7 +176,7 @@ async def identity_role_candidates(
     q: str = Query(min_length=1),
     op: Operator = Depends(_viewer),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Usuarios y roles de Identity que coinciden con `q`, para "Agregar
     miembros" a un rol. Marca los que ya son miembros. Si una de las dos
     búsquedas falla se devuelve la otra."""
@@ -193,14 +194,14 @@ async def identity_role_candidates(
         f"WHERE Name LIKE '{like}' ORDER BY Name COLLATE NOCASE LIMIT 15"
     )
 
-    async def _try(coro) -> list[dict] | None:
+    async def _try(coro) -> list[dict[str, Any]] | None:
         try:
             return await coro
         except CyberArkError as e:
             logger.warning("identity_principal.search: una fuente falló (%s)", e)
             return None
 
-    async def fetch(client: CyberArkClient) -> list[dict]:
+    async def fetch(client: CyberArkClient) -> list[dict[str, Any]]:
         users, roles, members = await asyncio.gather(
             _try(client.redrock_query(users_sql)),
             _try(client.redrock_query(roles_sql)),
@@ -212,7 +213,7 @@ async def identity_role_candidates(
         for m in members or []:
             existing.add(str(m.get("Guid") or "").lower())
             existing.add(str(m.get("Name") or "").lower())
-        out: list[dict] = []
+        out: list[dict[str, Any]] = []
         for u in users or []:
             out.append(
                 {

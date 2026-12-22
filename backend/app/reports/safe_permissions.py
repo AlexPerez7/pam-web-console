@@ -23,7 +23,7 @@ _COLUMNS = [
 ]
 
 
-def compute_safe_permissions(by_safe: dict[str, list[dict]]) -> list[dict[str, Any]]:
+def compute_safe_permissions(by_safe: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for safe_name, members in sorted(by_safe.items()):
         for m in members:
@@ -47,7 +47,7 @@ async def _run(client: CyberArkClient, params: dict[str, Any]) -> ReportResult:
     if safe_name:
         safes = [s for s in safes if s.get("safeName") == safe_name]
 
-    async def _members(safe: dict) -> tuple[str, list[dict]]:
+    async def _members(safe: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         sid = safe.get("safeUrlId") or safe.get("safeName") or ""
         try:
             return safe.get("safeName") or sid, await client.safe_members(sid)
@@ -55,7 +55,7 @@ async def _run(client: CyberArkClient, params: dict[str, Any]) -> ReportResult:
             return safe.get("safeName") or sid, []
 
     pairs = await asyncio.gather(*(_members(s) for s in safes))
-    by_safe: dict[str, list[dict]] = {}
+    by_safe: dict[str, list[dict[str, Any]]] = {}
     for name, members in pairs:
         by_safe.setdefault(name, []).extend(members)
     rows = compute_safe_permissions(by_safe)

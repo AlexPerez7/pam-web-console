@@ -13,6 +13,8 @@ SIEMPRE (también en cache hit), mismo criterio que `dashboards.view`.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,7 +35,7 @@ async def cyberark_status(
     refresh: bool = Query(False),
     op: Operator = Depends(current_operator),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     data = None if refresh else await cache.get_json(_CACHE_KEY)
     if data is not None:
         data = {**data, "cached": True}

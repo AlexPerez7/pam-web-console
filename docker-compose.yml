@@ -30,7 +30,7 @@ services:
     networks: [backend]
 
   redis:
-    image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     restart: unless-stopped
     # ACL por proceso (R2 y R15 de docs/security.md). El usuario `default`
     # queda apagado: sin credenciales, todo responde NOAUTH. Cada proceso entra

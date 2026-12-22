@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Check,
@@ -115,7 +116,7 @@ function fmtMetaValue(v: unknown) {
 export default function Reports() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [reportName, setReportName] = useState(searchParams.get("report") || "");
-  const [tenant, setTenant] = useState(searchParams.get("tenant") || "");
+  const [tenant, setTenant] = useState(searchParams.get("tenant") || DEFAULT_TENANT);
   const [values, setValues] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const [k, v] of searchParams.entries()) {

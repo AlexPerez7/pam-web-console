@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, RotateCcw } from "lucide-react";
 import { useState } from "react";
@@ -267,7 +268,7 @@ function SnapshotsSection({ tenant }: { tenant: string }) {
 }
 
 export default function AccountBackups() {
-  const [tenant, setTenant] = useState("");
+  const [tenant, setTenant] = useState(DEFAULT_TENANT);
 
   const tenants = useQuery({
     queryKey: ["tenants"],

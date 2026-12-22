@@ -245,7 +245,7 @@ y §10.
   fuerzan cambio en el próximo login (`must_change_password`).
 - ✅ **TOTP obligatorio** — enrolamiento en el primer login, el admin nunca
   ve el secret; un código TOTP no se puede reutilizar (anti-replay).
-- ✅ **Sesión endurecida** (`docs/specs/session-hardening.md`): access token
+- ✅ **Sesión endurecida** (`docs/specs/done/session-hardening.md`): access token
   JWT de 15 min sólo en memoria + refresh rotativo de un solo uso en cookie
   `HttpOnly; Secure; SameSite=Strict`, con detección de reutilización
   (revoca la familia), vencimiento por inactividad (60 min), tope de 12 h y
@@ -328,7 +328,7 @@ y §10.
 - ✅ `.dockerignore` excluye `.env*`, `secrets/`, `tls/`, `*.pem/key/crt`.
 - 🔶 **CA local de mkcert** para el HTTPS interno: la llave de la CA se
   respalda cifrada y sólo se distribuye el `rootCA.pem` público.
-- ⏳ Escaneo de imágenes (trivy).
+- ✅ Escaneo de imágenes con **trivy** en el CI.
 
 ### Pipeline de seguridad (CI)
 
@@ -354,7 +354,8 @@ y §10.
   solicitud pendiente que aprueba otro `approver+`; nadie aprueba lo propio.
 - ✅ **Backup cifrado previo** al borrar una cuenta (individual o en lote).
 - ✅ **Tenant de laboratorio** antes de tocar un cliente.
-- ⏳ Snapshot de reversión automático antes de operaciones destructivas.
+- 🔶 **Copia previa y restauración** de safes y miembros antes de borrarlos;
+  falta cubrir el resto de las operaciones destructivas.
 
 ### Proceso (fuera de código)
 

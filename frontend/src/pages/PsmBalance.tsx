@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, Loader2, Play, Scale } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -58,7 +59,7 @@ function downloadCsv(filename: string, header: string[], rows: (string | number 
  *  plataforma). Ver `docs/specs/done/psm-balance.md`. */
 export default function PsmBalance() {
   const [params, setParams] = useSearchParams();
-  const tenant = params.get("tenant") ?? "";
+  const tenant = params.get("tenant") || DEFAULT_TENANT;
 
   const tenants = useQuery({
     queryKey: ["tenants"],

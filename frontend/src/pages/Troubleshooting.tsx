@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useQuery } from "@tanstack/react-query";
 import { Users } from "lucide-react";
 import { useRef, useState } from "react";
@@ -75,7 +76,7 @@ function columns(tenant: string): Column<FailedAccountRow>[] {
  *  completa" ahí adentro cambia al `AccountDetailPanel` genérico de
  *  Inventario para lo demás. Ver docs/specs/troubleshooting-errores-cpm.md. */
 export default function Troubleshooting() {
-  const [tenant, setTenant] = useState<string | null>(null);
+  const [tenant, setTenant] = useState<string | null>(DEFAULT_TENANT || null);
   const [sel, setSel] = useState<FailedAccountRow | null>(null);
   const [fullView, setFullView] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());

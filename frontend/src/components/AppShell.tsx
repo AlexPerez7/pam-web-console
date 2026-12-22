@@ -13,7 +13,6 @@ import {
   ChevronsUpDown,
   ClipboardList,
   FileBarChart2,
-  FileSpreadsheet,
   Film,
   Fingerprint,
   Globe,
@@ -250,7 +249,6 @@ function useSpaces(): Space[] {
             ...(showTenantAdmin
               ? [
                   { to: "/reports/itr", label: "Reporte ITR", icon: ClipboardList },
-                  { to: "/reports/monthly-tickets", label: "Informe de tickets", icon: FileSpreadsheet },
                 ]
               : []),
           ],

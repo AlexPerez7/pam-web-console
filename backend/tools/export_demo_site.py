@@ -21,6 +21,7 @@ import json
 import os
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -56,7 +57,7 @@ from app.core.deps import current_operator
 from app.core.seed import seed_tenants
 from app.db import get_session
 from app.main import create_app
-from app.models import Base, Operator, OperatorRole
+from app.models import AlertState, Base, Operator, OperatorRole
 
 TENANTS = ["globex", "acme", "initech", "umbrella", "lab"]
 COMPLIANCE_REASONS = ["PolicyFailures", "DisableByUser", "DisableByCPM", "Locked", "DisabledStale"]
@@ -147,6 +148,31 @@ class Exporter:
             print(f"  (escritura de ejemplo falló) {method} {path}: {r.text[:120]}")
 
 
+def seed_alerts(session: AsyncSession) -> None:
+    """Alertas de ejemplo: el job que las genera no corre en la demo estática."""
+    now = datetime.now(UTC)
+    for rule, tenant, target, summary, hours, resolved in (
+        ("component_down", "initech", "PSM", "1 de 2 instancias de PSM desconectada", 3, False),
+        ("component_down", "acme", "CPM", "1 de 2 instancias de CPM desconectada", 30, True),
+        ("license_expiring", "umbrella", "license", "La licencia vence en 15 días", 26, False),
+    ):
+        opened = now - timedelta(hours=hours)
+        session.add(
+            AlertState(
+                rule=rule,
+                tenant_id=tenant,
+                target=target,
+                summary=summary,
+                detail={},
+                opened_at=opened,
+                confirmed_at=opened,
+                last_notified_at=opened,
+                resolved_at=now - timedelta(hours=1) if resolved else None,
+                notify_count=1,
+            )
+        )
+
+
 def build_client() -> TestClient:
     engine = create_async_engine(
         "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
@@ -166,6 +192,7 @@ def build_client() -> TestClient:
                 totp_enrolled=True,
             )
             s.add(op)
+            seed_alerts(s)
             await s.commit()
             await s.refresh(op)
             return op
@@ -301,12 +328,14 @@ def main() -> None:
         "/approvals/count",
         "/knowledge-base",
         "/reports",
-        "/alerts",
         "/alerts/settings",
         "/alerts/silences",
         "/reports/itr/schedule",
     ):
         ex.get(path)
+    ex.get("/alerts", store_as="/alerts")
+    ex.get("/alerts", {"state": "active"})
+    ex.get("/alerts", {"state": "resolved"})
     for art in rows(ex.files["global"].get("/knowledge-base"), "articles"):
         ex.get(f"/knowledge-base/{art['id']}")
 

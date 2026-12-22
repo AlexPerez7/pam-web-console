@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Printer } from "lucide-react";
 import { useRef, useState } from "react";
@@ -95,7 +96,7 @@ function relTime(iso: string): string {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [tenant, setTenant] = useState<string | null>(null);
+  const [tenant, setTenant] = useState<string | null>(DEFAULT_TENANT || null);
   const wantRefresh = useRef(false);
 
   function goToCompliance(reason?: ComplianceReason) {

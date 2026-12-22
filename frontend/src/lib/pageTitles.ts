@@ -26,7 +26,6 @@ const TITLES: [pattern: string, title: string][] = [
   ["/knowledge-base/:id", "Base de conocimiento"],
   ["/knowledge-base", "Base de conocimiento"],
   ["/reports/itr", "Reporte ITR"],
-  ["/reports/monthly-tickets", "Informe mensual de tickets"],
   ["/reports", "Reportes"],
   ["/sso-users", "Usuarios de Identity"],
   ["/identity-roles", "Roles de Identity"],

@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -7,7 +8,9 @@ import { useSearchParams } from "react-router-dom";
  *  sin tener que volver a elegirlo. */
 export function useTenantParam(): [string | null, (v: string) => void] {
   const [params, setParams] = useSearchParams();
-  const [tenant, setTenantState] = useState<string | null>(params.get("tenant"));
+  const [tenant, setTenantState] = useState<string | null>(
+    params.get("tenant") || DEFAULT_TENANT || null,
+  );
 
   function setTenant(v: string) {
     setTenantState(v);

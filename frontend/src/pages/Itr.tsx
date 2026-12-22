@@ -1,3 +1,4 @@
+import { DEFAULT_TENANT } from "@/lib/demo";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -29,7 +30,7 @@ export default function Itr() {
   const role = operator?.role as OperatorRoleName | undefined;
   const isPlatformAdmin = roleAtLeast(role, "platform_admin");
   const [params, setParams] = useSearchParams();
-  const tenant = params.get("tenant") ?? "";
+  const tenant = params.get("tenant") || DEFAULT_TENANT;
   // `?tab=saved` abre directo en Guardados (link del aviso de Teams)
   const tabParam = params.get("tab");
   const tab =
